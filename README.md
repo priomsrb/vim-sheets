@@ -114,3 +114,5 @@ npm run test:web  # builds the web version and tests it in Chrome, without a win
 Set `QCALC_DB` to use a different data file.
 
 Exchange rates by [Exchange Rate API](https://www.exchangerate-api.com).
+
+Quick Calc is free to use and change under the [MIT license](LICENSE).
