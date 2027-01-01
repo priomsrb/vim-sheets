@@ -476,8 +476,10 @@ function editKeys(e) {
   if (e.isComposing) return;
   const { r, c } = editing;
   const leave = (a, b, cancel) => { e.preventDefault(); finish(cancel); move(a, b); grid.focus(); };
-  if (e.key === "Enter") leave(r + (e.shiftKey ? -1 : 1), c);
-  else if (e.key === "Tab") leave(r, c + (e.shiftKey ? -1 : 1));
+  // With vim keys, go on typing in the next cell until Escape.
+  const next = (a, b) => { leave(a, b); if (S.config.vim !== "off") startEdit(); };
+  if (e.key === "Enter") next(r + (e.shiftKey ? -1 : 1), c);
+  else if (e.key === "Tab") next(r, c + (e.shiftKey ? -1 : 1));
   else if (e.key === "Escape" || (e.ctrlKey && e.key === "[")) leave(r, c, S.config.vim === "off");
   else if (e.ctrlKey && ["r", "p", "f", "g", "u"].includes(e.key)) e.preventDefault();
   else if (e.key === "F5") e.preventDefault();
@@ -1117,7 +1119,7 @@ document.addEventListener("focusout", drawStatus);
 
 const HELP = [
   ["Moving", [["h j k l", "left, down, up, right (or arrows)"], ["w b", "next or previous filled cell"], ["0 $", "start or end of the row"], ["gg G 12G", "top, bottom, row 12"], ["{ } Ctrl+arrow", "edge of the data"], ["Ctrl+D Ctrl+U", "half a page down or up"], ["gt gT", "next or previous tab"], ["/ n N", "search, next, previous"]]],
-  ["Editing", [["i a Enter", "edit the cell"], ["s cc", "replace the cell"], ["=", "start a formula; click cells to add them"], ["Esc Enter Tab", "save, and stay, go down or go right"], ["x dd", "cut the cell, cut the row"], ["yy p P", "copy the row, paste below or above"], ["v V", "select cells or rows, then d y c p"], ["o O", "new row below or above"], ["u Ctrl+R .", "undo, redo, repeat"], ["gc", "cell color"], ["< >", "narrower or wider column"]]],
+  ["Editing", [["i a Enter", "edit the cell"], ["s cc", "replace the cell"], ["=", "start a formula; click cells to add them"], ["Enter Tab", "save and type in the cell below or to the right"], ["Esc", "save and stop typing"], ["x dd", "cut the cell, cut the row"], ["yy p P", "copy the row, paste below or above"], ["v V", "select cells or rows, then d y c p"], ["o O", "new row below or above"], ["u Ctrl+R .", "undo, redo, repeat"], ["gc", "cell color"], ["< >", "narrower or wider column"]]],
   ["App", [[":", "go to the console"], ["Esc", "back to the grid"], ["Ctrl+`", "show or hide the console"], ["Ctrl+T", "new tab (right-click a tab for more)"], ["Ctrl+C Ctrl+V", "copy and paste, also with other apps"], ["Ctrl+Shift+C", "copy numbers without units"], [":q ZZ", "hide the window"]]],
 ];
 function showHelp() {

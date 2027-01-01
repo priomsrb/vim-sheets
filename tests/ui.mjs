@@ -77,7 +77,7 @@ async function keys(s) {
   await settle();
 }
 async function type(s) { await send("Input.insertText", { text: s }); }
-async function enter(s) { await keys("s"); await type(s); await keys("<CR>"); }
+async function enter(s) { await keys("s"); await type(s); await keys("<CR><Esc>"); }
 async function command(s) { await keys(":"); await type(s); await keys("<CR>"); await keys("<Esc>"); }
 async function mouse(type, x, y, o = {}) { await send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: 1, clickCount: 1, ...o }); }
 const spot = (r, c) => js(`(() => { const b = sheet.getBoundingClientRect(); return [b.left + HEAD_W + colX(${c}) - grid.scrollLeft + 20, b.top + HEAD_H + ${r} * ROW_H - grid.scrollTop + 10]; })()`);
@@ -121,10 +121,19 @@ async function tests() {
   await dragTo([1, 1], [3, 1]);
   is(await js("editor.value"), "=SUM(B2:B4", "dragging inserts a range");
   await type(")"); await until(() => js("$('preview').textContent"), "2,330.00 AUD", "live preview");
-  await keys("<CR>");
+  await keys("<CR><Esc>");
   is(await shown("B5"), "2,330.00 AUD", "sum");
   await keys("<Tab>"); await key("i"); await type("12/3/2027"); await keys("<Esc>");
   is([await cursor(), await shown("C6")], ["C6", "12/03/2027"], "Esc saves and stays; region dates");
+
+  // Enter and Tab keep typing in the next cell; Escape stops
+  await js("move(19, 0)"); await keys("i"); await type("one"); await keys("<Tab>"); await type("two"); await keys("<CR>");
+  is([await js("mode()"), await js("cellName(editing.r, editing.c)")], ["INSERT", "B21"], "still typing after Tab and Enter");
+  await type("three"); await keys("<S-Tab>"); await type("four"); await keys("<Esc>");
+  is([await js("mode()"), await cursor()], ["NORMAL", "A21"], "Escape stops typing");
+  is([await shown("A20"), await shown("B20"), await shown("B21"), await shown("A21")], ["one", "two", "three", "four"], "each cell is saved");
+  await keys("k"); await keys("i<CR><Esc>"); is([await shown("A20"), await shown("A21")], ["one", "four"], "passing through changes nothing");
+  await keys("4u"); is(await js("S.used.r"), 5, "and it undoes cell by cell");
 
   // Vim movement
   await keys("gg0"); is(await cursor(), "A1", "gg 0");
