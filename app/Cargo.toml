@@ -1,0 +1,25 @@
+[package]
+name = "quick-calc"
+version.workspace = true
+edition.workspace = true
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+qcalc-engine = { path = "../crates/engine" }
+serde.workspace = true
+serde_json.workspace = true
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri-plugin-single-instance = "2"
+tauri-plugin-global-shortcut = "2"
+tauri-plugin-autostart = "2"
+arboard = "3.6"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.101.0", features = ["Win32_UI_WindowsAndMessaging"] }
+
+[features]
+# Serves the UI from inside the executable; the Tauri CLI turns this on too.
+custom-protocol = ["tauri/custom-protocol"]
+default = ["custom-protocol"]

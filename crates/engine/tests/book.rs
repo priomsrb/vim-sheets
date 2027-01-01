@@ -1,0 +1,198 @@
+mod common;
+use common::{book, name};
+use qcalc_engine::book::{Cell, Edit, Rect, SetCell};
+use qcalc_engine::Book;
+
+#[test]
+fn references_recalculate_and_loops_are_caught() {
+    let mut b = book();
+    b.set("A1", "5");
+    b.set("B1", "A1*2");
+    b.set("C1", "=B1+$A$1");
+    assert_eq!(b.get("C1"), "15");
+    b.set("A1", "7");
+    assert_eq!(b.get("C1"), "21");
+    b.set("A1", "=C1");
+    assert_eq!(b.get("A1"), "#CIRC!");
+    b.set("A1", "1");
+    assert_eq!(b.get("C1"), "3");
+    b.set("D1", "=D1+1");
+    assert_eq!(b.get("D1"), "#CIRC!");
+}
+
+#[test]
+fn very_long_chains_do_not_overflow() {
+    let mut b = book();
+    let mut cells = vec![SetCell { row: 0, col: 0, input: "1".into() }];
+    cells.extend((1..30_000).map(|r| SetCell { row: r, col: 0, input: format!("={}+1", name(r - 1, 0)) }));
+    b.book.edit("t", "chain", Edit::Set { tab: 1, cells }).unwrap();
+    assert_eq!(b.get("A30000"), "30000");
+}
+
+#[test]
+fn rows_and_columns_shift_references() {
+    let mut b = book();
+    for r in 1..=5 {
+        b.set(&format!("A{r}"), &r.to_string());
+    }
+    b.set("B1", "=SUM(A1:A5)");
+    b.set("B2", "A3*2");
+    b.run("insert row 3 2");
+    assert_eq!((b.input("B1").as_str(), b.input("B2").as_str()), ("=SUM(A1:A7)", "A5*2"));
+    b.run("delete row 3 2");
+    assert_eq!((b.input("B1").as_str(), b.get("B1").as_str()), ("=SUM(A1:A5)", "15"));
+    b.run("delete row 5");
+    assert_eq!((b.input("B1").as_str(), b.get("B1").as_str()), ("=SUM(A1:A4)", "10"));
+    b.run("delete row 3");
+    assert_eq!(b.input("B2"), "#REF!*2");
+    assert_eq!(b.get("B2"), "#REF!");
+    b.run("insert col A");
+    assert_eq!(b.input("C1"), "=SUM(B1:B3)");
+    b.run("undo 5");
+    assert_eq!((b.input("B1").as_str(), b.input("B2").as_str(), b.get("A5").as_str()), ("=SUM(A1:A5)", "A3*2", "5"));
+    b.run("redo 5");
+    assert_eq!(b.input("C1"), "=SUM(B1:B3)");
+}
+
+#[test]
+fn tabs_reference_each_other() {
+    let mut b = book();
+    b.set("A1", "5");
+    assert_eq!(b.run("tab new My trip"), "Added My trip");
+    b.set("'My trip'!A1", "=Sheet1!A1*2");
+    b.set("B1", "='My trip'!A1+1");
+    assert_eq!(b.get("B1"), "11");
+    b.run("tab rename Costs");
+    assert_eq!(b.input("'My trip'!A1"), "=Costs!A1*2");
+    assert_eq!(b.get("B1"), "11");
+    b.run("tab delete My trip");
+    assert_eq!(b.get("B1"), "#REF!");
+    b.run("undo");
+    assert_eq!(b.get("B1"), "11");
+    b.run("tab delete My trip");
+    assert!(b.run("tab delete").starts_with("ERR"));
+    assert!(b.run("tab new costs").starts_with("ERR"));
+}
+
+#[test]
+fn paste_moves_relative_references() {
+    let mut b = book();
+    b.set("A1", "1");
+    b.set("A2", "2");
+    let block = vec![vec![Cell { input: "=A1*$A$2+B$1".into(), bg: Some("green".into()) }]];
+    let paste = |row, col, cover| Edit::Paste { tab: 1, row, col, cells: block.clone(), origin: Some((0, 1)), insert: false, cover };
+    b.book.edit("t", "paste", paste(2, 2, None)).unwrap();
+    assert_eq!(b.input("C3"), "=B3*$A$2+C$1");
+    b.book.edit("t", "paste", paste(0, 1, Some((3, 1)))).unwrap();
+    assert_eq!(b.input("B3"), "=A3*$A$2+B$1");
+    b.book.edit("t", "paste", paste(0, 0, None)).unwrap();
+    assert_eq!(b.input("A1"), "=#REF!*$A$2+A$1");
+    b.run("undo 2");
+    assert_eq!(b.input("B3"), "");
+    b.run("set D1:D3 A1*10");
+    assert_eq!(b.input("D3"), "A3*10");
+}
+
+#[test]
+fn colors_and_clearing() {
+    let mut b = book();
+    b.set("A1", "5");
+    assert_eq!(b.run("set A1:D1 color green"), "4 cells");
+    b.run("clear A1:D1");
+    let cells = b.book.view(1, None);
+    assert!(cells.len() == 4 && cells.iter().all(|c| c.bg.as_deref() == Some("green") && c.input.is_empty()));
+    b.run("color A1:D1 none");
+    assert!(b.book.view(1, None).is_empty());
+    b.run("color A1 #FF8800");
+    assert_eq!(b.book.view(1, None)[0].bg.as_deref(), Some("#ff8800"));
+    assert!(b.run("color A1 greenish").starts_with("ERR"));
+    // Typing into a colored cell keeps its color.
+    b.set("A1", "9");
+    assert_eq!(b.book.view(1, None)[0].bg.as_deref(), Some("#ff8800"));
+}
+
+#[test]
+fn saved_automatically_and_shared_between_processes() {
+    let mut b = book();
+    b.set("A1", "5");
+    let path = b.dir.join("t.db");
+    let mut other = Book::open(&path).unwrap();
+    assert_eq!(other.value(1, 0, 0).display(""), "5");
+    other.edit("agent", "set", Edit::Set { tab: 1, cells: vec![SetCell { row: 1, col: 0, input: "A1+1".into() }] }).unwrap();
+    // A write on stale data picks up the other side's change first.
+    b.set("A3", "=A1+A2");
+    assert_eq!(b.get("A3"), "11");
+    assert!(other.refresh().unwrap());
+    assert!(!other.refresh().unwrap());
+    assert_eq!(other.value(1, 2, 0).display(""), "11");
+    // Either side can undo what the other did.
+    b.run("undo 2");
+    assert_eq!(b.get("A2"), "");
+    b.book.log_console("you", "1+1", "2", true).unwrap();
+    assert_eq!(b.book.console(10).unwrap().len(), 1);
+}
+
+#[test]
+fn two_writers_at_once_lose_nothing() {
+    let b = book();
+    let path = b.dir.join("t.db");
+    std::thread::scope(|s| {
+        for col in 0..4 {
+            let path = path.clone();
+            s.spawn(move || {
+                let mut b = Book::open(&path).unwrap();
+                for row in 0..50 {
+                    b.edit("t", "set", Edit::Set { tab: 1, cells: vec![SetCell { row, col, input: "1".into() }] }).unwrap();
+                }
+            });
+        }
+    });
+    assert_eq!(Book::open(&path).unwrap().view(1, None).len(), 200);
+}
+
+#[test]
+fn commands() {
+    let mut b = book();
+    assert_eq!(b.run("set A1 5 USD to AUD"), "A1 = 7.50 AUD");
+    assert_eq!(b.run("set A2 = A1 * 2"), "A2 = 15.00 AUD");
+    assert_eq!(b.run("set A3 = A1"), "A3 = 7.50 AUD");
+    assert_eq!(b.run("set A4 = hello"), "A4 = hello");
+    assert_eq!(b.run("A1 / 2"), "3.75 AUD");
+    assert_eq!(b.run("A1"), "7.50 AUD");
+    assert_eq!(b.run("sum(A1:A2)"), "22.50 AUD");
+    assert!(b.run("get A1:B9").contains("A1  7.50 AUD  <- 5 USD to AUD"));
+    assert_eq!(b.run("wibble"), "ERR Unknown command wibble. Type help to see what works");
+    assert!(b.run("1/0").starts_with("ERR #DIV/0!"));
+    assert_eq!(b.run("find hello"), "A4");
+    b.run("set B1 10");
+    assert_eq!(b.run("fill B1:B3"), "Filled B1:B3");
+    assert_eq!(b.get("B3"), "10");
+    assert!(b.run("set").starts_with("ERR"));
+    assert!(b.run("set A1:B2").starts_with("ERR"));
+    assert!(b.run("config theme pink").starts_with("ERR"));
+    assert_eq!(b.run("config theme dark"), "theme dark");
+    assert!(b.run("help sumif").starts_with("SUMIF(range"));
+    assert!(b.run("color A1:ZZ99999 red").starts_with("ERR"));
+    assert_eq!(b.get("A1"), "7.50 AUD");
+    let j = b.book.cells_json(1, Rect::cell(0, 0));
+    assert_eq!((j["cells"][0]["value"].as_f64(), j["cells"][0]["unit"].as_str()), (Some(7.5), Some("AUD")));
+}
+
+#[test]
+fn hostile_input_does_not_crash() {
+    let mut b = book();
+    let deep = format!("={}1{}", "(".repeat(5000), ")".repeat(5000));
+    let minus = format!("={}1", "-".repeat(40_000));
+    let pow = format!("=2{}", "^2".repeat(5000));
+    let sums = format!("=1{}", "+1".repeat(20_000));
+    for s in [deep.as_str(), &minus, &pow, &sums, "=\"", "='", "=$", "=A1:", "=!", "=é", "=😀", "😀 5", "5 😀", "=1e999", "=A99999999", "=SUM(A1:ZZZ1000000)", "9999-99-99", "=\"é\"&\"😀\"", "=LEFT(\"😀a\",1)", "2027-01-05T", "2027-01-05 é", "=REPT(\"a\",1e18)", "=DATE(1e18,1,1)", "=EDATE(2027-01-01,1e18)", "=INDEX(A1:A2,1e18)", "=MID(\"a\",1,1e300)", "1 m^9 * 1 m^9", "=FLOOR(5,0)", "=(1 m)^9^9"] {
+        b.typed(s);
+    }
+    b.set("A1000000", "1");
+    b.set("ZZZ1", "1");
+    assert_eq!(b.typed("=SUM(A1:ZZZ1000000)"), "#NUM!");
+    assert!(b.run("insert row 1").starts_with("ERR"));
+    for line in ["set é 5", "set 'x 5", "goto é", "def (", "insert row 0", "delete row 99999999999", "tab rename", "undo x", "width", "color"] {
+        assert!(b.run(line).starts_with("ERR"), "{line}");
+    }
+}

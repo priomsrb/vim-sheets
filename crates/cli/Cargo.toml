@@ -1,0 +1,8 @@
+[package]
+name = "qcalc"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+qcalc-engine = { path = "../engine" }
+serde_json.workspace = true

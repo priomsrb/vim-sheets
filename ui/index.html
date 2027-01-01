@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Quick Calc</title>
+<link rel="stylesheet" href="style.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<header id="tabbar">
+  <div id="tabs" role="tablist" aria-label="Tabs"></div>
+  <button id="new-tab" class="icon" title="New tab (Ctrl+T)" aria-label="New tab">+</button>
+  <span class="grow"></span>
+  <button id="color" title="Cell color (gc)">Color</button>
+  <button id="toggle-console" title="Show or hide the console (Ctrl+`)">Console</button>
+  <button id="help" title="Help (F1)">Help</button>
+</header>
+<div id="formula" title="Click to edit this cell">
+  <span id="where"></span><span id="input"></span><span id="preview"></span>
+</div>
+<main id="grid" tabindex="0" role="grid" aria-label="Cells">
+  <div id="space"><div id="sheet">
+    <div id="body"></div>
+    <div id="cols"></div>
+    <div id="rows"></div>
+    <div id="corner"></div>
+  </div></div>
+  <div id="live" class="sr" aria-live="polite"></div>
+</main>
+<section id="console" aria-label="Console">
+  <div id="sizer" title="Drag to resize"></div>
+  <div id="log" role="log"></div>
+  <div id="prompt"><span id="sign">&gt;</span><input id="line" spellcheck="false" autocomplete="off" aria-label="Console command" placeholder="Calculate something, or type help"><span id="answer"></span></div>
+</section>
+<footer id="status"><span id="mode"></span><span id="message"></span><span class="grow"></span><span id="stats"></span><span id="rates"></span><span id="saved">Saved</span></footer>
+<div id="menu" role="menu" hidden></div>
+<div id="sheet-help" hidden><div id="help-box" role="dialog" aria-label="Help" tabindex="-1"></div></div>
+</body>
+</html>

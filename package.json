@@ -1,0 +1,9 @@
+{
+  "name": "quick-calc",
+  "private": true,
+  "scripts": {
+    "test": "cargo test --workspace && cargo build -p quick-calc -p qcalc && node tests/ui.mjs",
+    "package": "cargo build --release -p qcalc && tauri build --config app/tauri.bundle.json"
+  },
+  "devDependencies": { "@tauri-apps/cli": "^2" }
+}
