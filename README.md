@@ -24,7 +24,8 @@ label; write `=Q1` to use the cell.
 - **Suggestions** appear as you type in the console. Tab takes the first one; the arrow keys choose
   another. Enter runs the line.
 - **Settings**, in the console: `config theme dark`, `config hotkey ctrl+alt+k` (or `off`),
-  `config tray off`, `config vim off`, `config console right` (or `bottom`; Ctrl+Shift+backtick switches).
+  `config tray off`, `config vim off`, `config console bottom` (or `right`; the button in the
+  console's corner or Ctrl+Shift+backtick switches).
 - **Your own functions:** `def tax(x) = x * 0.1` in the console, then `tax(B5)` in a cell. Scripts
   cannot reach files or the network, and stop after 250 ms.
 - **Other programs:** Ctrl+C copies what you see, with colors. Ctrl+Shift+C copies bare numbers, so

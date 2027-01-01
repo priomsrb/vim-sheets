@@ -19,7 +19,7 @@
 <div id="formula" title="Click to edit this cell">
   <span id="where"></span><span id="input"></span><span id="preview"></span>
 </div>
-<div id="split">
+<div id="split" class="side">
 <main id="grid" tabindex="0" role="grid" aria-label="Cells">
   <div id="space"><div id="sheet">
     <div id="body"></div>
@@ -30,10 +30,14 @@
   <div id="live" class="sr" aria-live="polite"></div>
 </main>
 <section id="console" aria-label="Console">
-  <div id="sizer" title="Drag to resize"></div>
+  <div id="sizer" title="Drag to resize. Right-click to move the console"></div>
+  <div id="console-buttons">
+    <button id="move-console"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path class="to-bottom" d="M1.5 9.5h13"/><path class="to-right" d="M9.5 2.5v11"/></svg></button>
+    <button id="close-console" title="Hide the console (Ctrl+`)" aria-label="Hide the console"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
+  </div>
   <div id="log" role="log"></div>
   <div id="ai" role="status" hidden><span id="ai-text"></span><button id="ai-stop" title="Stop (Ctrl+C in the console)">Stop</button></div>
-  <div id="prompt"><div id="complete" role="listbox" aria-label="Suggestions" hidden></div><span id="sign">&gt;</span><input id="line" spellcheck="false" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="complete" aria-autocomplete="list" aria-label="Console command" placeholder="Calculate something, ask with ai ..., or type help"><span id="answer"></span></div>
+  <div id="prompt"><div id="complete" role="listbox" aria-label="Suggestions" hidden></div><span id="sign">&gt;</span><input id="line" spellcheck="false" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="complete" aria-autocomplete="list" aria-label="Console command" placeholder="Calculate, ask with ai ..., or type help"><span id="answer"></span></div>
 </section>
 </div>
 <footer id="status"><span id="mode"></span><span id="message"></span><span class="grow"></span><span id="stats"></span><span id="rates"></span><span id="saved">Saved</span></footer>

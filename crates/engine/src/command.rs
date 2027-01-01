@@ -46,7 +46,7 @@ def tax(x) = x * 0.1    make a function in JavaScript; also: undef, functions
 ai color the totals     ask the AI to do something; also: ai stop, ", here!("ai login", "ai setup"), "
 undo [n], redo [n]      undo anyone's changes, including an agent's
 rates [update]          exchange rate status
-config [key value]      ", here!("theme, hotkey, tray, vim, console (bottom or right)", "theme, vim, console (bottom or right)\nexport, import          save a copy of everything as a file, or open one"), "
+config [key value]      ", here!("theme, hotkey, tray, vim, console (right or bottom)", "theme, vim, console (right or bottom)\nexport, import          save a copy of everything as a file, or open one"), "
 cls                     empty this console");
 
 /// Settings that can be changed with `config`: name, allowed values, default.
@@ -57,7 +57,7 @@ pub const CONFIG: &[(&str, &[&str], &str)] = &[
     ("tray", &["on", "off"], "on"),
     #[cfg(not(target_arch = "wasm32"))]
     ("hotkey", &[], "ctrl+alt+c"),
-    ("console", &["bottom", "right"], "bottom"),
+    ("console", &["right", "bottom"], "right"),
 ];
 
 pub fn config(book: &Book, key: &str) -> String {

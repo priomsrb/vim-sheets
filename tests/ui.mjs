@@ -102,6 +102,8 @@ async function tests() {
     const [x, y] = await js("(() => { const b = $('sizer').getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2]; })()");
     await mouse("mousePressed", x, y); await mouse("mouseMoved", x + dx, y + dy); await mouse("mouseReleased", x + dx, y + dy); await settle();
   };
+  is(beside(await boxes()), true, "console starts to the right");
+  await command("config console bottom"); is(below(await boxes()), true, "console below");
   const high = await js("panel.offsetHeight");
   await command("config console right"); is(beside(await boxes()), true, "console to the right"); await shot("side");
   const wide = await js("panel.offsetWidth");
@@ -114,6 +116,22 @@ async function tests() {
   await flip(); is([beside(await boxes()), await js("panel.offsetWidth")], [true, kept], "each place remembers its size");
   await js("toggleConsole(false)"); is(await js("panel.offsetWidth === 0 && Math.abs(grid.getBoundingClientRect().right - document.documentElement.getBoundingClientRect().right) < 0.1"), true, "hiding it gives the grid the full width");
   await js("toggleConsole(true); grid.focus()"); await command("config console bottom"); is(below(await boxes()), true, "and back to the bottom");
+
+  // The buttons in its corner, and a right-click on its edge
+  const press = async (id) => {
+    const [x, y] = await js(`(() => { const b = $("${id}").getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2]; })()`);
+    await mouse("mousePressed", x, y); await mouse("mouseReleased", x, y); await settle();
+  };
+  const apart = () => js("(() => { const a = log.getBoundingClientRect(), b = $('console-buttons').getBoundingClientRect(); return a.right <= b.left || a.top >= b.bottom; })()");
+  is([await apart(), await js("$('move-console').title")], [true, "Move console to the right (Ctrl+Shift+`)"], "its buttons do not cover the text below the grid"); await shot("buttons-below");
+  await keys(":"); await type("1 +"); await press("move-console");
+  is([beside(await boxes()), await apart(), await js("$('move-console').title")], [true, true, "Move console below the grid (Ctrl+Shift+`)"], "a button moves it to the right");
+  is(await js("[line.value, document.activeElement === line]"), ["1 +", true], "and typing carries on"); await js("line.value = ''; hideOffers()");
+  await js("panel.style.width = ''"); is(await js("(() => { const c = document.createElement('canvas').getContext('2d'); c.font = getComputedStyle(line).font; return c.measureText(line.placeholder).width <= line.clientWidth; })()"), true, "the hint fits"); await shot("buttons-side");
+  await press("move-console"); is(below(await boxes()), true, "and back below");
+  await press("close-console"); is(await js("[panel.hidden, document.activeElement === grid]"), [true, true], "the other hides it"); await js("toggleConsole(true); grid.focus()");
+  await js("$('sizer').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 300, clientY: 400 }))");
+  is(await js("[menu.hidden, menu.textContent.includes('Move console to the right')]"), [false, true], "right-clicking the edge offers to move it"); await js("closeMenu()");
 
   // Suggestions
   const offers = () => js("offers.map((o) => o.text)");

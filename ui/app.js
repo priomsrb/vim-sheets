@@ -1204,24 +1204,31 @@ line.addEventListener("keydown", (e) => {
 $("prompt").onclick = () => line.focus();
 /** Puts the console below or beside the grid. Each place has its own size. */
 const sideways = () => $("split").classList.contains("side");
+const moveLabel = () => (sideways() ? "Move console below the grid" : "Move console to the right");
 function placeConsole() {
   const side = S.config.console === "right";
   if (side === sideways() && panel.dataset.placed) return;
   panel.dataset.placed = "yes";
   $("split").classList.toggle("side", side);
+  $("move-console").title = `${moveLabel()} (Ctrl+Shift+\`)`;
+  $("move-console").setAttribute("aria-label", moveLabel());
   const size = +localStorage.getItem(side ? WIDTH_KEY : HEIGHT_KEY);
   panel.style.width = side && size ? `${size}px` : "";
   panel.style.height = !side && size ? `${size}px` : "";
   log.scrollTop = log.scrollHeight;
 }
 const moveConsole = () => exec(`config console ${sideways() ? "bottom" : "right"}`).then(() => { if (panel.hidden) toggleConsole(true); });
-$("toggle-console").oncontextmenu = (e) => {
+$("toggle-console").oncontextmenu = $("sizer").oncontextmenu = (e) => {
   e.preventDefault();
   e.stopPropagation();
-  openMenu(e.clientX, e.clientY, [[sideways() ? "Move console below the grid" : "Move console to the right", "Ctrl+Shift+`", moveConsole]]);
+  openMenu(e.clientX, e.clientY, [[moveLabel(), "Ctrl+Shift+`", moveConsole]]);
 };
+$("console-buttons").onmousedown = (e) => e.preventDefault(); // typing carries on where it was
+$("move-console").onclick = moveConsole;
+$("close-console").onclick = () => toggleConsole(false);
 $("sizer").onmousedown = (e) => {
   e.preventDefault();
+  if (e.button) return;
   const side = sideways(), x = e.clientX, y = e.clientY, w = panel.offsetWidth, h = panel.offsetHeight;
   const on = (m) => {
     const end = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
