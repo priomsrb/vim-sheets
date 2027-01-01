@@ -1059,12 +1059,19 @@ window.addEventListener("blur", () => { menu.hidden = true; });
 const line = $("line"), log = $("log"), panel = $("console");
 let recall = -1, draft = "";
 
+// Beside the grid the input is at the top, with the newest line first. Below it, both are at the bottom.
+const showNewest = () => { log.scrollTop = sideways() ? 0 : log.scrollHeight; };
+const atNewest = () => (sideways() ? log.scrollTop : log.scrollHeight - log.scrollTop - log.clientHeight) < 40;
 function drawConsole(lines) {
   const last = S.console.at(-1)?.id, now = lines.at(-1)?.id;
   if (last === now && S.console.length === lines.length) return;
   S.console = lines;
-  const atEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 40 || now !== last;
-  log.replaceChildren(...lines.map((x) => {
+  const follow = atNewest() || now !== last;
+  drawLog();
+  if (follow) showNewest();
+}
+function drawLog() {
+  const entries = S.console.map((x) => {
     const long = x.output.includes("\n") || x.output.length > 90;
     const e = el(`entry${long ? " long" : ""}${x.ok ? "" : " bad"}`, {});
     const left = document.createElement("span"), who = document.createElement("span"), out = document.createElement("div");
@@ -1076,8 +1083,8 @@ function drawConsole(lines) {
     out.textContent = x.output;
     e.append(left, out);
     return e;
-  }));
-  if (atEnd) log.scrollTop = log.scrollHeight;
+  });
+  log.replaceChildren(...(sideways() ? entries.reverse() : entries));
 }
 
 function toggleConsole(show = panel.hidden) {
@@ -1089,7 +1096,7 @@ function focusConsole(text = "", caret) {
   finish();
   menu.hidden = true;
   panel.hidden = false;
-  log.scrollTop = log.scrollHeight;
+  showNewest();
   if (text) line.value = text;
   line.focus();
   const p = caret ?? line.value.length;
@@ -1215,7 +1222,8 @@ function placeConsole() {
   const size = +localStorage.getItem(side ? WIDTH_KEY : HEIGHT_KEY);
   panel.style.width = side && size ? `${size}px` : "";
   panel.style.height = !side && size ? `${size}px` : "";
-  log.scrollTop = log.scrollHeight;
+  drawLog();
+  showNewest();
 }
 const moveConsole = () => exec(`config console ${sideways() ? "bottom" : "right"}`).then(() => { if (panel.hidden) toggleConsole(true); });
 $("toggle-console").oncontextmenu = $("sizer").oncontextmenu = (e) => {
@@ -1223,7 +1231,7 @@ $("toggle-console").oncontextmenu = $("sizer").oncontextmenu = (e) => {
   e.stopPropagation();
   openMenu(e.clientX, e.clientY, [[moveLabel(), "Ctrl+Shift+`", moveConsole]]);
 };
-$("console-buttons").onmousedown = (e) => e.preventDefault(); // typing carries on where it was
+$("console-head").onmousedown = (e) => e.preventDefault(); // typing carries on where it was
 $("move-console").onclick = moveConsole;
 $("close-console").onclick = () => toggleConsole(false);
 $("sizer").onmousedown = (e) => {
@@ -1231,10 +1239,10 @@ $("sizer").onmousedown = (e) => {
   if (e.button) return;
   const side = sideways(), x = e.clientX, y = e.clientY, w = panel.offsetWidth, h = panel.offsetHeight;
   const on = (m) => {
-    const end = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+    const follow = atNewest();
     if (side) panel.style.width = `${clamp(w + x - m.clientX, 200, Math.max(200, innerWidth - 180))}px`;
     else panel.style.height = `${clamp(h + y - m.clientY, 70, Math.max(70, innerHeight - 200))}px`;
-    if (end) log.scrollTop = log.scrollHeight;
+    if (follow) showNewest();
   };
   const off = () => {
     window.removeEventListener("mousemove", on);

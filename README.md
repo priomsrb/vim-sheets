@@ -1,6 +1,6 @@
 # Quick Calc
 
-A spreadsheet calculator for Windows with vim keys, units, currencies and dates. A console under
+A spreadsheet calculator for Windows with vim keys, units, currencies and dates. A console beside
 the grid is shared with LLM agents, so you can see and undo what they do.
 
 ## Using it

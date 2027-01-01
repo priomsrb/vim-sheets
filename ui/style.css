@@ -58,17 +58,15 @@ button:focus-visible, #grid:focus-visible { outline: 2px solid var(--accent); ou
 #cursor { position: absolute; border: 2px solid var(--accent); }
 #editor { position: absolute; z-index: 2; border: 2px solid var(--accent); outline: 0; background: var(--bg); color: var(--text); font: inherit; padding: 0 5px; pointer-events: auto; }
 
-#console { position: relative; display: flex; flex-direction: column; flex: none; height: 170px; max-height: calc(100% - 60px); border-top: 1px solid var(--line2); font-family: var(--mono); font-size: 12.5px; }
+#console { position: relative; display: flex; flex-direction: column; flex: none; height: 194px; max-height: calc(100% - 60px); border-top: 1px solid var(--line2); font-family: var(--mono); font-size: 12.5px; }
 #sizer { position: absolute; top: -4px; left: 0; right: 0; height: 7px; cursor: ns-resize; z-index: 3; }
 .side #console { height: auto; max-height: none; width: 360px; max-width: calc(100% - 180px); border-top: 0; border-left: 1px solid var(--line2); }
 .side #sizer { top: 0; bottom: 0; left: -4px; right: auto; width: 7px; height: auto; cursor: ew-resize; }
-/* Above the log when the console is narrow, and beside it when it is wide, so they never cover text. */
-#console-buttons { position: absolute; top: 4px; right: 6px; display: flex; gap: 2px; }
-.side #console-buttons { position: static; justify-content: flex-end; padding: 4px 6px 0; }
-#console-buttons button { padding: 4px; }
-#console-buttons svg { display: block; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.2; }
+#console-head { display: flex; align-items: center; gap: 2px; flex: none; padding: 3px 6px 0 12px; }
+#console-title { flex: 1; margin: 0; font: 600 12px "Segoe UI", system-ui, sans-serif; color: var(--dim); }
+#console-head button { padding: 4px; }
+#console-head svg { display: block; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.2; }
 .side .to-right, #split:not(.side) .to-bottom { display: none; }
-#split:not(.side) #log { margin-right: 62px; }
 #log { flex: 1; overflow-y: auto; padding: 6px 0; user-select: text; }
 .entry { padding: 2px 12px 4px; line-height: 1.45; }
 .entry .who { color: var(--dim); }
@@ -84,6 +82,11 @@ button:focus-visible, #grid:focus-visible { outline: 2px solid var(--accent); ou
 #complete span { overflow: hidden; text-overflow: ellipsis; }
 #complete span + span { color: var(--dim); }
 #prompt { position: relative; display: flex; gap: 8px; align-items: center; padding: 5px 12px; border-top: 1px solid var(--line); }
+/* Beside the grid: the input at the top, and everything else below it. */
+.side #console-head, .side #prompt { order: -2; }
+.side #ai { order: -1; }
+.side #prompt, .side #ai { border-top: 0; border-bottom: 1px solid var(--line); }
+.side #complete { top: 100%; bottom: auto; }
 #prompt:focus-within { background: var(--select); }
 #sign { color: var(--dim); }
 #line { flex: 1; min-width: 0; font: inherit; color: var(--text); background: none; border: 0; outline: 0; padding: 2px 0; user-select: text; }
