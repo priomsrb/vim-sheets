@@ -1,6 +1,7 @@
 {
   "name": "quick-calc",
   "private": true,
+  "license": "MIT",
   "scripts": {
     "test": "cargo test --workspace && cargo build -p quick-calc -p qcalc && node tests/ui.mjs",
     "test:web": "node web/build.mjs && node tests/ui.mjs web && node tests/web.mjs",
