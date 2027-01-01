@@ -94,6 +94,26 @@ fn paste_moves_relative_references() {
 }
 
 #[test]
+fn a_group_undoes_as_one_step() {
+    let mut b = book();
+    b.set("A1", "mine");
+    b.book.group = Some("g1".into());
+    b.run("set A1 1");
+    b.run("color A1 red");
+    b.run("set B2 2");
+    b.book.group = Some("g2".into());
+    b.run("set C3 3");
+    b.book.group = None;
+    b.run("set D4 4");
+    b.run("undo 2");
+    assert_eq!((b.get("C3").as_str(), b.get("B2").as_str()), ("", "2"));
+    assert_eq!(b.run("undo"), "Undid: 3 changes by test");
+    assert_eq!((b.get("A1").as_str(), b.get("B2").as_str()), ("mine", ""));
+    assert_eq!(b.run("redo"), "Redid: 3 changes by test");
+    assert_eq!((b.get("A1").as_str(), b.get("B2").as_str(), b.get("C3").as_str()), ("1", "2", ""));
+}
+
+#[test]
 fn colors_and_clearing() {
     let mut b = book();
     b.set("A1", "5");

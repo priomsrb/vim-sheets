@@ -17,7 +17,7 @@ tauri-plugin-autostart = "2"
 arboard = "3.6"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.101.0", features = ["Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.101.0", features = ["Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
 
 [features]
 # Serves the UI from inside the executable; the Tauri CLI turns this on too.

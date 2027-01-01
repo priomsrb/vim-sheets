@@ -104,6 +104,27 @@ const exec = (line, log = false) => task(async () => {
   return r;
 });
 
+/** Asks Claude to work on the sheet. It carries on in the background, outside the queue. */
+const askAi = (line) => task(async () => {
+  await invoke("ai", { tab: S.tab, rect: selection(), line });
+  await pull();
+});
+let aiSince = 0, aiTimer = 0;
+listen("ai", ({ payload: { text } }) => {
+  if (!text || !aiTimer) {
+    clearInterval(aiTimer);
+    aiSince = Date.now();
+    aiTimer = text ? setInterval(() => drawAi(), 1000) : 0;
+  }
+  drawAi(text);
+});
+function drawAi(text = $("ai").dataset.text) {
+  $("ai").hidden = !text;
+  $("ai").dataset.text = text ?? "";
+  $("ai-text").textContent = `AI: ${text}... ${Math.round((Date.now() - aiSince) / 1000)} s`;
+}
+$("ai-stop").onclick = () => { askAi("ai stop"); line.focus(); };
+
 function say(text, bad = false) {
   S.message = text ? { text, bad } : null;
   drawStatus();
@@ -1068,7 +1089,7 @@ line.addEventListener("input", () => {
   recall = -1;
   const t = line.value;
   // Only calculations have an answer to preview, not commands.
-  if (/^\s*(\/|[a-z]+\s+\S)/i.test(t) && !/^\s*[a-z]+\s*[-+*/^(]/i.test(t)) { previewId++; $("answer").textContent = ""; }
+  if (/^\s*ai\s/i.test(t) || /^\s*(\/|[a-z]+\s+\S)/i.test(t) && !/^\s*[a-z]+\s*[-+*/^(]/i.test(t)) { previewId++; $("answer").textContent = ""; }
   else previewInto($("answer"), t, S.tab);
 });
 line.addEventListener("keydown", (e) => {
@@ -1086,8 +1107,11 @@ line.addEventListener("keydown", (e) => {
     const command = text.replace(/^:+/, "");
     if (/^(q|quit|wq|x)!?$/.test(command)) { invoke("hide"); return grid.focus(); }
     if (/^w!?$/.test(command)) return say("Everything is saved automatically");
+    if (/^ai(\s|$)/i.test(command)) return askAi(command);
     // Commands that move the cursor put you back in the grid to use it.
     exec(command, true).then((r) => { if (r?.select && /^(goto|find)/i.test(command)) grid.focus(); });
+  } else if (e.ctrlKey && e.key === "c" && aiTimer && line.selectionStart === line.selectionEnd) {
+    askAi("ai stop");
   } else if (e.key === "Escape" || (e.ctrlKey && e.key === "[")) {
     grid.focus();
   } else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
@@ -1120,7 +1144,7 @@ document.addEventListener("focusout", drawStatus);
 const HELP = [
   ["Moving", [["h j k l", "left, down, up, right (or arrows)"], ["w b", "next or previous filled cell"], ["0 $", "start or end of the row"], ["gg G 12G", "top, bottom, row 12"], ["{ } Ctrl+arrow", "edge of the data"], ["Ctrl+D Ctrl+U", "half a page down or up"], ["gt gT", "next or previous tab"], ["/ n N", "search, next, previous"]]],
   ["Editing", [["i a Enter", "edit the cell"], ["s cc", "replace the cell"], ["=", "start a formula; click cells to add them"], ["Enter Tab", "save and type in the cell below or to the right"], ["Esc", "save and stop typing"], ["x dd", "cut the cell, cut the row"], ["yy p P", "copy the row, paste below or above"], ["v V", "select cells or rows, then d y c p"], ["o O", "new row below or above"], ["u Ctrl+R .", "undo, redo, repeat"], ["gc", "cell color"], ["< >", "narrower or wider column"]]],
-  ["App", [[":", "go to the console"], ["Esc", "back to the grid"], ["Ctrl+`", "show or hide the console"], ["Ctrl+T", "new tab (right-click a tab for more)"], ["Ctrl+C Ctrl+V", "copy and paste, also with other apps"], ["Ctrl+Shift+C", "copy numbers without units"], [":q ZZ", "hide the window"]]],
+  ["App", [[":", "go to the console"], ["Esc", "back to the grid"], ["ai ...", "in the console: ask Claude to change the sheet"], ["Ctrl+`", "show or hide the console"], ["Ctrl+T", "new tab (right-click a tab for more)"], ["Ctrl+C Ctrl+V", "copy and paste, also with other apps"], ["Ctrl+Shift+C", "copy numbers without units"], [":q ZZ", "hide the window"]]],
 ];
 function showHelp() {
   finish();

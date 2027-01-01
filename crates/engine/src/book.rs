@@ -174,6 +174,8 @@ pub struct Undone {
 pub struct Book {
     conn: Connection,
     pub path: PathBuf,
+    /// Edits made in a row under the same group undo and redo as one step.
+    pub group: Option<String>,
     pub tabs: Vec<Tab>,
     pub funcs: BTreeMap<String, Func>,
     settings: BTreeMap<String, String>,
@@ -218,14 +220,22 @@ impl Book {
              CREATE TABLE IF NOT EXISTS funcs (key TEXT PRIMARY KEY, name TEXT, params TEXT, body TEXT);
              CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS history (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER DEFAULT (unixepoch()),
-                 source TEXT, label TEXT, changes TEXT, undone INTEGER DEFAULT 0);
+                 source TEXT, label TEXT, changes TEXT, undone INTEGER DEFAULT 0, grp TEXT);
              CREATE TABLE IF NOT EXISTS console (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER DEFAULT (unixepoch()),
                  source TEXT, input TEXT, output TEXT, ok INTEGER);
              INSERT INTO tabs SELECT 1, 'Sheet1', 1.0 WHERE NOT EXISTS (SELECT 1 FROM tabs);",
         ))?;
+        // Files from before groups existed. Another process may add the column at the same moment.
+        if conn.prepare("SELECT grp FROM history").is_err() {
+            let added = conn.execute_batch("ALTER TABLE history ADD COLUMN grp TEXT");
+            if conn.prepare("SELECT grp FROM history").is_err() {
+                sql(added)?;
+            }
+        }
         let mut book = Book {
             conn,
             path: path.into(),
+            group: None,
             tabs: vec![],
             funcs: BTreeMap::new(),
             settings: BTreeMap::new(),
@@ -556,8 +566,8 @@ impl Book {
             sql((|| {
                 b.conn.execute("DELETE FROM history WHERE undone = 1", [])?;
                 b.conn.execute(
-                    "INSERT INTO history (source, label, changes) VALUES (?, ?, ?)",
-                    params![source, label, json],
+                    "INSERT INTO history (source, label, changes, grp) VALUES (?, ?, ?, ?)",
+                    params![source, label, json, b.group],
                 )?;
                 b.conn.execute(
                     "DELETE FROM history WHERE id <= (SELECT max(id) FROM history) - ?",
@@ -570,39 +580,54 @@ impl Book {
     }
 
     pub fn undo(&mut self) -> Result<Option<Undone>> {
-        self.step("SELECT id, source, label, changes FROM history WHERE undone = 0 ORDER BY id DESC LIMIT 1", false)
+        self.step("SELECT id, source, label, changes, grp FROM history WHERE undone = 0 ORDER BY id DESC LIMIT 1", false)
     }
 
     pub fn redo(&mut self) -> Result<Option<Undone>> {
-        self.step("SELECT id, source, label, changes FROM history WHERE undone = 1 ORDER BY id LIMIT 1", true)
+        self.step("SELECT id, source, label, changes, grp FROM history WHERE undone = 1 ORDER BY id LIMIT 1", true)
     }
 
+    /// Undoes or redoes the next change, along with the rest of its group.
     fn step(&mut self, query: &str, forward: bool) -> Result<Option<Undone>> {
+        type Row = (i64, String, String, String, Option<String>);
         self.write(|b| {
-            let row: Option<(i64, String, String, String)> = sql(b
-                .conn
-                .query_row(query, [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
-                .optional())?;
-            let Some((id, source, label, json)) = row else { return Ok(None) };
-            let mut log: Vec<Change> = serde_json::from_str(&json).map_err(|e| e.to_string())?;
-            if !forward {
-                log.reverse();
+            let mut done: Option<Undone> = None;
+            let mut group = None;
+            let mut count = 0;
+            loop {
+                let row: Option<Row> = sql(b
+                    .conn
+                    .query_row(query, [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))
+                    .optional())?;
+                let Some((id, source, label, json, grp)) = row else { break };
+                if count > 0 && (grp.is_none() || grp != group) {
+                    break;
+                }
+                let mut log: Vec<Change> = serde_json::from_str(&json).map_err(|e| e.to_string())?;
+                if !forward {
+                    log.reverse();
+                }
+                for c in &log {
+                    b.replay(c, forward);
+                }
+                b.persist(&log, forward)?;
+                sql(b.conn.execute("UPDATE history SET undone = ? WHERE id = ?", params![!forward, id]))?;
+                let at = log
+                    .iter()
+                    .filter_map(|c| match c {
+                        Change::Cell { tab, row, col, .. } => Some((*tab, *row, *col)),
+                        _ => None,
+                    })
+                    .min()
+                    .or(done.and_then(|d| d.at));
+                count += 1;
+                group = grp;
+                let label = if count > 1 { format!("{count} changes by {source}") } else { label };
+                done = Some(Undone { label, source, at });
             }
-            for c in &log {
-                b.replay(c, forward);
-            }
-            b.persist(&log, forward)?;
-            sql(b.conn.execute("UPDATE history SET undone = ? WHERE id = ?", params![!forward, id]))?;
             b.tabs.sort_by(|a, b| a.meta.pos.total_cmp(&b.meta.pos));
             b.recompute();
-            let at = log
-                .iter()
-                .filter_map(|c| match c {
-                    Change::Cell { tab, row, col, .. } => Some((*tab, *row, *col)),
-                    _ => None,
-                })
-                .min();
-            Ok(Some(Undone { label, source, at }))
+            Ok(done)
         })
     }
 

@@ -22,7 +22,8 @@ Options: --tab NAME   work in this tab (default: the one shown in the app)
          --as NAME    name shown in the app's console (default: agent)
          --json       machine-readable output
 Put a formula in quotes so that the shell leaves it alone.
-Data is in ~/.quick-calc/quick-calc.db, or the file named by QCALC_DB.";
+Data is in ~/.quick-calc/quick-calc.db, or the file named by QCALC_DB.
+Changes made with the same QCALC_GROUP undo as one step.";
 
 /// Runs a command and shows it in the shared console, fetching exchange rates if needed.
 fn run(book: &mut Book, tab: i64, source: &str, line: &str) -> command::Reply {
@@ -43,7 +44,7 @@ fn run(book: &mut Book, tab: i64, source: &str, line: &str) -> command::Reply {
 fn main() -> ExitCode {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     let mut json = false;
-    let mut source = "agent".to_string();
+    let mut source = None;
     let mut tab_name = None;
     // Options are only read before the command or at the very end, so formulas are left alone.
     loop {
@@ -60,7 +61,7 @@ fn main() -> ExitCode {
             .find(|i| args.len() > i + 1 && matches!(args[*i].as_str(), "--tab" | "--as"))
         {
             let value = args.remove(i + 1);
-            if args.remove(i) == "--tab" { tab_name = Some(value) } else { source = value }
+            if args.remove(i) == "--tab" { tab_name = Some(value) } else { source = Some(value) }
         } else {
             break;
         }
@@ -69,7 +70,7 @@ fn main() -> ExitCode {
         say(USAGE);
         return ExitCode::SUCCESS;
     }
-    match real_main(&args, json, &source, tab_name.as_deref()) {
+    match real_main(&args, json, source.as_deref(), tab_name.as_deref()) {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::FAILURE,
         Err(e) => {
@@ -93,16 +94,18 @@ fn stdin() -> Result<String, String> {
     Ok(s.trim_start_matches('\u{feff}').to_string())
 }
 
-fn real_main(args: &[String], json: bool, source: &str, tab_name: Option<&str>) -> Result<bool, String> {
+fn real_main(args: &[String], json: bool, named: Option<&str>, tab_name: Option<&str>) -> Result<bool, String> {
     let mut book = Book::open(&default_path())?;
-    if args[0] == "mcp" {
-        mcp::serve(book);
-        return Ok(true);
-    }
+    book.group = std::env::var("QCALC_GROUP").ok();
+    let source = named.unwrap_or("agent");
     let mut tab = match tab_name {
         Some(n) => book.tab_named(n).ok_or_else(|| format!("There is no tab called {n}"))?.id,
         None => book.active_tab(),
     };
+    if args[0] == "mcp" {
+        mcp::serve(book, named, tab_name.map(|_| tab));
+        return Ok(true);
+    }
     let line = args.join(" ");
     match args[0].as_str() {
         "get" if json => {

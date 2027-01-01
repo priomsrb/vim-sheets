@@ -34,6 +34,7 @@ width B 140             column width, or \"auto\"
 tab [name]              go to a tab; also: tab new, tab rename, tab delete, tab list
 goto A1, find text      move the cursor
 def tax(x) = x * 0.1    make a function in JavaScript; also: undef, functions
+ai color the totals     ask Claude to do something; also: ai stop, ai login
 undo [n], redo [n]      undo anyone's changes, including an agent's
 rates [update]          exchange rate status
 config [key value]      theme, hotkey, tray, vim
@@ -97,7 +98,7 @@ pub fn run(book: &mut Book, tab: i64, source: &str, line: &str) -> Reply {
 /// True for commands that only look, which are not worth showing in the shared console.
 pub fn is_read_only(line: &str) -> bool {
     let verb = line.split_whitespace().next().unwrap_or("").to_lowercase();
-    matches!(verb.as_str(), "get" | "help" | "functions") || line.trim().eq_ignore_ascii_case("tab list")
+    matches!(verb.as_str(), "get" | "help" | "functions" | "ai") || line.trim().eq_ignore_ascii_case("tab list")
 }
 
 fn dispatch(book: &mut Book, tab: i64, source: &str, line: &str) -> Result<Reply> {
@@ -108,6 +109,7 @@ fn dispatch(book: &mut Book, tab: i64, source: &str, line: &str) -> Result<Reply
     match verb.to_lowercase().as_str() {
         "" => say(""),
         "help" => help(rest),
+        "ai" => Err("ai works in the console of the Quick Calc window".into()),
         "set" => {
             let (t, rect, input) = target(book, tab, rest)?;
             let words: Vec<&str> = input.split_whitespace().collect();

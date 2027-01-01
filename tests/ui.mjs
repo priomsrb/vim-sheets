@@ -14,6 +14,8 @@ const env = {
   ...process.env, QCALC_DB: join(dir, "t.db"), QCALC_DATE_FORMAT: "d/MM/yyyy", WEBVIEW2_USER_DATA_FOLDER: join(dir, "web"),
   WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PORT}`,
 };
+env.QCALC_CLAUDE = join(dir, "claude.cmd");
+writeFileSync(env.QCALC_CLAUDE, `@"${process.execPath}" "${join(import.meta.dirname, "fake-claude.mjs")}" %*\r\n`);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const cli = (...a) => execFileSync(join(dirname(exe), "qcalc.exe"), a, { env, encoding: "utf8" }).trim();
 const ps = (c) => execFileSync("powershell", ["-NoProfile", "-Command", c], { encoding: "utf8" });
@@ -164,6 +166,34 @@ async function tests() {
   await until(() => js("S.console.at(-1).source"), "agent", "agent commands appear in the console");
   await keys("2u"); is([await shown("A7"), await js("at(4,1).bg")], ["", "green"], "undo the agent's changes");
   await keys("<C-r>"); is(await shown("A7"), "Agent was here", "redo"); await keys("u");
+
+  // Results go on the line below
+  is(await js("(() => { const e = log.lastChild; return e.querySelector('.out').getBoundingClientRect().top >= e.querySelector('.in').getBoundingClientRect().bottom; })()"), true, "results are on the next line");
+
+  // Asking the AI
+  const last = (n = 1) => js(`(({ source, input, output, ok }) => [source, input, output, ok])(S.console.at(-${n}))`);
+  const idle = (what) => until(() => js("$('ai').hidden"), true, what, 15000);
+  const before = await js("JSON.stringify([...S.cells])"), lines = await js("S.console.length");
+  await command("ai make the first 5 rows alternate colors");
+  await until(last, ["ai", "Colored rows 1 to 5 blue and gray.", "", true], "the AI answers", 15000);
+  await idle("and is done");
+  is(await js("[0,1,2,3,4].map((r) => at(r, 1).bg)"), ["blue", "gray", "blue", "gray", "blue"], "the AI changes the sheet");
+  is(await js(`S.console.slice(${lines}).map((x) => x.source)`), ["you", "ai", "ai", "ai", "ai", "ai", "ai"], "its commands are listed under yours");
+  await shot("ai");
+  await keys("u"); is(await js("JSON.stringify([...S.cells].sort((a, b) => a[0] - b[0]))") === JSON.stringify(JSON.parse(before).sort((a, b) => a[0] - b[0])), true, "one undo takes back the whole request");
+  await keys("gg0vjl"); await js("focusConsole()"); await type("ai and these"); await keys("<CR>");
+  await until(async () => (await last())[1].startsWith("{"), true, "the AI answers again", 15000);
+  is(JSON.parse((await last())[1]), { bad: true, selected: "A1:B2", tab: "Sheet1 (in use: A1:C6)", remembers: true }, "it knows what you are looking at");
+  is([await shown("H2"), await shown("H3")], ["1", ""], "it stops at a command that fails");
+  await keys("<Esc><Esc>"); await keys("u");
+  await command("ai work slowly"); await until(() => shown("H1"), "started", "a slow request starts", 15000);
+  is(await js("$('ai').hidden"), false, "progress is shown"); await shot("ai-working");
+  await command("ai something else"); is((await last())[2].includes("still working"), true, "one request at a time");
+  await enter("typed meanwhile"); is(await js("[...S.cells.values()].some((x) => x.input === 'typed meanwhile')"), true, "you can keep working"); await keys("u");
+  await keys(":<C-c>"); await idle("Ctrl+C stops it"); is((await last())[1].startsWith("Stopped"), true, "and says so");
+  await keys("<Esc>"); await keys("u"); is(await shown("H1"), "", "a stopped request can be undone");
+  await command("ai signed out"); await until(async () => (await last())[2], "Claude is not signed in. Type: ai login", "explains signing in", 15000);
+  await idle("ready again"); await command("ai"); is((await last())[3], false, "ai alone explains itself");
 
   // Tabs
   await keys("<C-t>"); is(await js("S.tabs.length"), 2, "new tab");

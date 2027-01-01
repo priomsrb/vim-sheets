@@ -3,6 +3,7 @@
 
 #![windows_subsystem = "windows"]
 
+mod ai;
 mod clipboard;
 
 use qcalc_engine::book::{default_path, CellView, ConsoleLine, Edit, Rect};
@@ -15,7 +16,7 @@ use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use tauri::menu::{CheckMenuItem, Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, Manager, State, Theme, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, State, Theme, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_autostart::ManagerExt as _;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
@@ -33,6 +34,8 @@ struct Inner {
 
 struct App {
     inner: Mutex<Inner>,
+    /// The `ai` request being worked on. When both locks are needed, this one is taken first.
+    ai: Mutex<Option<ai::Run>>,
     started: Instant,
     shown_once: AtomicBool,
     start_hidden: bool,
@@ -42,6 +45,9 @@ impl App {
     fn lock(&self) -> MutexGuard<'_, Inner> {
         // The book reloads itself from disk after an error, so a poisoned lock is still usable.
         self.inner.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    fn ai(&self) -> MutexGuard<'_, Option<ai::Run>> {
+        self.ai.lock().unwrap_or_else(|e| e.into_inner())
     }
 }
 
@@ -316,11 +322,12 @@ fn main() {
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec!["--hidden"])))
         .manage(App {
             inner: Mutex::new(inner),
+            ai: Mutex::new(None),
             started,
             shown_once: AtomicBool::new(false),
             start_hidden: std::env::args().any(|a| a == "--hidden"),
         })
-        .invoke_handler(tauri::generate_handler![sync, edit, exec, peek, copy, read_clipboard, ready, hide])
+        .invoke_handler(tauri::generate_handler![sync, edit, exec, ai::ai, peek, copy, read_clipboard, ready, hide])
         .setup(|app| {
             let handle = app.handle().clone();
             WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
@@ -341,6 +348,11 @@ fn main() {
                 close(w.app_handle());
             }
         })
-        .run(tauri::generate_context!())
-        .expect("Quick Calc could not start");
+        .build(tauri::generate_context!())
+        .expect("Quick Calc could not start")
+        .run(|handle, e| {
+            if let RunEvent::Exit = e {
+                ai::stop(handle);
+            }
+        });
 }

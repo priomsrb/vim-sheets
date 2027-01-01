@@ -34,6 +34,24 @@ Good to know: `-2^2` is -4, as in mathematics (Google Sheets says 4). `$` means 
 Everything is saved at once to `%USERPROFILE%\.quick-calc\quick-calc.db`. To back it up, quit the app
 and copy that file.
 
+## Asking the AI
+
+Type `ai` and a request in the console:
+
+```
+ai make the first 5 rows alternate colors
+ai add a total under these numbers
+ai what did I spend the most on?
+```
+
+It knows the current tab, the selected cells and the last few console lines. Its commands appear in
+the console as it works, and one undo takes back the whole request. `ai stop`, or Ctrl+C in the
+console, ends it early.
+
+This needs [Claude Code](https://claude.com/claude-code). Type `ai login` once to sign in. Requests
+count towards your Claude plan, and the cells and console lines it reads are sent to Anthropic. It is
+given only Quick Calc's tools, so it cannot open your files or run programs.
+
 ## Agents and scripts
 
 `qcalc.exe` is installed next to the app and works on the same data, whether or not the app is open.

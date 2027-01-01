@@ -8,7 +8,7 @@ use std::io::{BufRead, Write};
 const VERSIONS: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
 
 fn tools() -> Value {
-    let tab = json!({ "type": "string", "description": "Tab name. Defaults to the tab shown in the app." });
+    let tab = json!({ "type": "string", "description": "Tab name. Defaults to the tab the user is on." });
     json!([
         {
             "name": "read_cells",
@@ -27,7 +27,7 @@ fn tools() -> Value {
         },
         {
             "name": "run_command",
-            "description": format!("Run one console command, or calculate something without touching any cell. Commands:\n{}", command::HELP),
+            "description": format!("Run console commands, one per line, or calculate something without touching any cell. Stops at the first line that fails. Commands:\n{}", command::HELP),
             "inputSchema": { "type": "object", "properties": { "command": { "type": "string" }, "tab": tab }, "required": ["command"] }
         },
         {
@@ -39,11 +39,11 @@ fn tools() -> Value {
     ])
 }
 
-fn call(book: &mut Book, source: &str, name: &str, args: &Value) -> Result<String, String> {
+fn call(book: &mut Book, source: &str, home: Option<i64>, name: &str, args: &Value) -> Result<String, String> {
     book.refresh()?;
     let tab = match args["tab"].as_str() {
         Some(n) => book.tab_named(n).ok_or_else(|| format!("There is no tab called {n}"))?.id,
-        None => book.active_tab(),
+        None => home.filter(|t| book.tab(*t).is_some()).unwrap_or_else(|| book.active_tab()),
     };
     let need = |k: &str| args[k].as_str().ok_or_else(|| format!("Missing \"{k}\""));
     match name {
@@ -88,8 +88,22 @@ fn call(book: &mut Book, source: &str, name: &str, args: &Value) -> Result<Strin
             Ok(json!(results).to_string())
         }
         "run_command" => {
-            let r = super::run(book, tab, source, need("command")?);
-            if r.ok { Ok(r.output) } else { Err(r.output) }
+            let lines: Vec<&str> = need("command")?.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+            let mut tab = tab;
+            let mut out = vec![];
+            for (i, l) in lines.iter().enumerate() {
+                let r = super::run(book, tab, source, l);
+                tab = r.tab.unwrap_or(tab);
+                if !r.ok && lines.len() > 1 {
+                    out.push(format!("Line {} failed: {l}\n{}\nThe lines after it were not run.", i + 1, r.output));
+                    return Err(out.join("\n"));
+                }
+                if !r.ok {
+                    return Err(r.output);
+                }
+                out.push(r.output);
+            }
+            Ok(out.join("\n"))
         }
         "list_tabs" => {
             let active = book.active_tab();
@@ -102,15 +116,17 @@ fn call(book: &mut Book, source: &str, name: &str, args: &Value) -> Result<Strin
     }
 }
 
-pub fn serve(mut book: Book) {
-    let mut source = "agent".to_string();
+/// `named` is who to show in the console instead of the client's own name, and `home` the tab to
+/// work in when none is given.
+pub fn serve(mut book: Book, named: Option<&str>, home: Option<i64>) {
+    let mut source = named.unwrap_or("agent").to_string();
     for line in std::io::stdin().lock().lines().map_while(Result::ok) {
         if line.trim().is_empty() {
             continue;
         }
         let reply = match serde_json::from_str::<Value>(&line) {
             Err(_) => Some(json!({ "jsonrpc": "2.0", "id": null, "error": { "code": -32700, "message": "Not valid JSON" } })),
-            Ok(msg) => answer(&mut book, &mut source, &msg),
+            Ok(msg) => answer(&mut book, &mut source, named.is_some(), home, &msg),
         };
         if let Some(r) = reply {
             let mut out = std::io::stdout().lock();
@@ -121,13 +137,13 @@ pub fn serve(mut book: Book) {
     }
 }
 
-fn answer(book: &mut Book, source: &mut String, msg: &Value) -> Option<Value> {
+fn answer(book: &mut Book, source: &mut String, keep_name: bool, home: Option<i64>, msg: &Value) -> Option<Value> {
     // Messages without an id are notifications and get no reply.
     let id = msg.get("id")?.clone();
     let p = &msg["params"];
     let result = match msg["method"].as_str().unwrap_or("") {
         "initialize" => {
-            if let Some(n) = p["clientInfo"]["name"].as_str() {
+            if let Some(n) = p["clientInfo"]["name"].as_str().filter(|_| !keep_name) {
                 *source = n.chars().filter(|c| !c.is_control()).take(24).collect();
             }
             let asked = p["protocolVersion"].as_str().unwrap_or("");
@@ -142,7 +158,7 @@ fn answer(book: &mut Book, source: &mut String, msg: &Value) -> Option<Value> {
         "ping" => json!({}),
         "tools/list" => json!({ "tools": tools() }),
         "tools/call" => {
-            let (text, failed) = match call(book, source, p["name"].as_str().unwrap_or(""), &p["arguments"]) {
+            let (text, failed) = match call(book, source, home, p["name"].as_str().unwrap_or(""), &p["arguments"]) {
                 Ok(t) => (t, false),
                 Err(e) => (e, true),
             };
