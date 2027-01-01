@@ -71,7 +71,12 @@ button:focus-visible, #grid:focus-visible { outline: 2px solid var(--accent); ou
 .entry.bad .out { color: var(--error); }
 #ai { display: flex; justify-content: space-between; align-items: center; padding: 3px 12px; border-top: 1px solid var(--line); color: var(--accent); }
 #ai[hidden] { display: none; }
-#prompt { display: flex; gap: 8px; align-items: center; padding: 5px 12px; border-top: 1px solid var(--line); }
+#complete { position: absolute; left: 8px; bottom: 100%; z-index: 5; min-width: 260px; max-width: calc(100% - 16px); padding: 4px; background: var(--bg); border: 1px solid var(--line2); border-radius: 8px; box-shadow: 0 4px 16px rgba(0, 0, 0, .18); }
+#complete div { display: flex; justify-content: space-between; gap: 24px; padding: 3px 8px; border-radius: 5px; white-space: pre; }
+#complete div:hover, #complete .on { background: var(--line); }
+#complete span { overflow: hidden; text-overflow: ellipsis; }
+#complete span + span { color: var(--dim); }
+#prompt { position: relative; display: flex; gap: 8px; align-items: center; padding: 5px 12px; border-top: 1px solid var(--line); }
 #prompt:focus-within { background: var(--select); }
 #sign { color: var(--dim); }
 #line { flex: 1; min-width: 0; font: inherit; color: var(--text); background: none; border: 0; outline: 0; padding: 2px 0; user-select: text; }

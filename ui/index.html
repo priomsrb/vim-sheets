@@ -32,7 +32,7 @@
   <div id="sizer" title="Drag to resize"></div>
   <div id="log" role="log"></div>
   <div id="ai" role="status" hidden><span id="ai-text"></span><button id="ai-stop" title="Stop (Ctrl+C in the console)">Stop</button></div>
-  <div id="prompt"><span id="sign">&gt;</span><input id="line" spellcheck="false" autocomplete="off" aria-label="Console command" placeholder="Calculate something, ask with ai ..., or type help"><span id="answer"></span></div>
+  <div id="prompt"><div id="complete" role="listbox" aria-label="Suggestions" hidden></div><span id="sign">&gt;</span><input id="line" spellcheck="false" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="complete" aria-autocomplete="list" aria-label="Console command" placeholder="Calculate something, ask with ai ..., or type help"><span id="answer"></span></div>
 </section>
 </div>
 <footer id="status"><span id="mode"></span><span id="message"></span><span class="grow"></span><span id="stats"></span><span id="rates"></span><span id="saved">Saved</span></footer>

@@ -190,6 +190,22 @@ async function tests() {
   await js("toggleConsole(false)"); is(await js("panel.offsetWidth === 0 && Math.abs(grid.getBoundingClientRect().right - document.documentElement.getBoundingClientRect().right) < 0.1"), true, "hiding it gives the grid the full width");
   await js("toggleConsole(true); grid.focus()"); await command("config console bottom"); is(below(await boxes()), true, "and back to the bottom");
 
+  // Suggestions
+  const offers = () => js("offers.map((o) => o.text)");
+  await keys(":"); await type("col"); await until(offers, ["color ", "COLUMN("], "suggests commands"); await shot("suggest");
+  await keys("<Tab>"); is(await js("line.value"), "color ", "Tab completes");
+  await type("A1:B1 "); await until(async () => (await offers()).slice(0, 3), ["red", "orange", "yellow"], "suggests colors");
+  await keys("<Down><Down><Down><CR>"); is(await js("line.value"), "color A1:B1 yellow", "the arrow keys choose and Enter takes it");
+  await keys("<CR>"); is(await js("[line.value, S.console.at(-1).input]"), ["", "color A1:B1 yellow"], "Enter then runs it"); 
+  await type("5 kj to "); await until(async () => (await offers())[0], "cal", "suggests units that fit"); is((await offers()).includes("USD"), false, "and not others");
+  await keys("<Esc>"); is([await js("list.hidden"), await js("document.activeElement === line")], [true, true], "Escape closes the suggestions first");
+  await js("line.value = ''"); await type("5 k"); await keys("<CR>"); is(await js("S.console.at(-1).input"), "5 k", "Enter runs what was typed");
+  await type("conf"); await key("Tab"); await settle(); is(await js("line.value"), "config ", "a quick Tab works"); await js("line.value = ''; hideOffers()");
+  await type("B5 /"); await until(offers, ["B5 / 2"], "suggests lines used before");
+  const [ox, oy] = await js("(() => { const b = list.firstChild.getBoundingClientRect(); return [b.left + 20, b.top + 8]; })()");
+  await mouse("mousePressed", ox, oy); await mouse("mouseReleased", ox, oy); is(await js("[line.value, document.activeElement === line]"), ["B5 / 2", true], "clicking one takes it");
+  await js("line.value = ''; hideOffers()"); await keys("<Esc>");
+
   // Asking the AI
   const last = (n = 1) => js(`(({ source, input, output, ok }) => [source, input, output, ok])(S.console.at(-${n}))`);
   const idle = (what) => until(() => js("$('ai').hidden"), true, what, 15000);

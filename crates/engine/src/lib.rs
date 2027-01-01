@@ -2,6 +2,7 @@
 
 pub mod book;
 pub mod command;
+pub mod complete;
 pub mod date;
 pub mod eval;
 pub mod functions;

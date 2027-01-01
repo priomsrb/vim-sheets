@@ -8,6 +8,7 @@ mod clipboard;
 
 use qcalc_engine::book::{default_path, CellView, ConsoleLine, Edit, Rect};
 use qcalc_engine::command::{self, Reply};
+use qcalc_engine::complete::Suggestion;
 use qcalc_engine::{rates, value::Value, Book};
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap};
@@ -139,6 +140,11 @@ fn peek(app: State<App>, tab: i64, text: String) -> Peek {
     let v = s.book.evaluate(tab, &text);
     let text = if let Value::Err(e) = &v { e.msg.clone() } else { v.display(s.book.date_format()) };
     Peek { text, kind: v.kind() }
+}
+
+#[tauri::command(async)]
+fn complete(app: State<App>, tab: i64, before: String) -> Vec<Suggestion> {
+    qcalc_engine::complete::complete(&app.lock().book, tab, &before)
 }
 
 #[tauri::command(async)]
@@ -327,7 +333,7 @@ fn main() {
             shown_once: AtomicBool::new(false),
             start_hidden: std::env::args().any(|a| a == "--hidden"),
         })
-        .invoke_handler(tauri::generate_handler![sync, edit, exec, ai::ai, peek, copy, read_clipboard, ready, hide])
+        .invoke_handler(tauri::generate_handler![sync, edit, exec, ai::ai, peek, complete, copy, read_clipboard, ready, hide])
         .setup(|app| {
             let handle = app.handle().clone();
             WebviewWindowBuilder::new(app, "main", WebviewUrl::default())

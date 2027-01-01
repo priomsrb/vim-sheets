@@ -1086,18 +1086,83 @@ function focusConsole(text = "", caret) {
   recall = -1;
   drawStatus();
 }
-line.addEventListener("input", () => {
+
+// Suggestions. Tab takes the first one, or the one chosen with the arrow keys; Enter runs the line
+// as typed unless one was chosen.
+const list = $("complete");
+let offers = [], chosen = -1, offered = Promise.resolve(), offerId = 0;
+function suggest() {
+  const id = ++offerId, caret = line.selectionStart, v = line.value;
+  // Nothing is suggested in the middle of a word.
+  if (!v || caret !== line.selectionEnd || /^\w/.test(v.slice(caret))) { hideOffers(); return; }
+  offered = invoke("complete", { tab: S.tab, before: v.slice(0, caret) }).then((found) => {
+    if (id !== offerId) return;
+    // Whole lines used before only fit at the end.
+    offers = caret < v.length ? found.filter((o) => o.hint !== "used before") : found;
+    chosen = -1;
+    drawOffers();
+  });
+}
+function hideOffers() {
+  offerId++;
+  offers = [];
+  chosen = -1;
+  drawOffers();
+}
+function drawOffers() {
+  list.hidden = !offers.length;
+  line.setAttribute("aria-expanded", !!offers.length);
+  if (chosen < 0) line.removeAttribute("aria-activedescendant");
+  else line.setAttribute("aria-activedescendant", `offer-${chosen}`);
+  list.replaceChildren(...offers.map((o, i) => {
+    const e = el(i === chosen ? "on" : "", {}), a = document.createElement("span"), b = document.createElement("span");
+    e.id = `offer-${i}`;
+    e.setAttribute("role", "option");
+    e.setAttribute("aria-selected", i === chosen);
+    a.textContent = o.text;
+    b.textContent = o.hint;
+    e.append(a, b);
+    // Keeps the focus in the console.
+    e.onmousedown = (m) => { m.preventDefault(); take(i); };
+    return e;
+  }));
+}
+function take(i) {
+  const o = offers[i];
+  if (!o) return;
+  const p = line.selectionStart;
+  line.setRangeText(o.text, p - o.replace, p, "end");
+  typed();
+}
+line.addEventListener("blur", hideOffers);
+
+line.addEventListener("input", typed);
+function typed() {
+  suggest();
   recall = -1;
   const t = line.value;
   // Only calculations have an answer to preview, not commands.
   if (/^\s*ai\s/i.test(t) || /^\s*(\/|[a-z]+\s+\S)/i.test(t) && !/^\s*[a-z]+\s*[-+*/^(]/i.test(t)) { previewId++; $("answer").textContent = ""; }
   else previewInto($("answer"), t, S.tab);
-});
+}
 line.addEventListener("keydown", (e) => {
   e.stopPropagation();
   if (e.isComposing) return;
   const past = S.console.filter((x) => x.source === "you").map((x) => x.input);
-  if (e.key === "Enter") {
+  const step = { ArrowDown: 1, ArrowUp: -1 }[e.key] ?? (e.ctrlKey ? { n: 1, p: -1 }[e.key] : undefined);
+  if (e.key === "Tab" && !e.shiftKey && line.value) {
+    offered.then(() => take(Math.max(chosen, 0)));
+  } else if (step && offers.length) {
+    // One step past either end goes back to choosing nothing.
+    const n = offers.length + 1;
+    chosen = ((chosen + 1 + step + n) % n) - 1;
+    drawOffers();
+  } else if (e.key === "Enter" && chosen >= 0) {
+    take(chosen);
+  } else if (e.key === "Escape" && offers.length) {
+    hideOffers();
+  } else if (e.key === "Enter") {
+    hideOffers();
     const text = line.value.trim();
     line.value = "";
     $("answer").textContent = "";
@@ -1168,7 +1233,7 @@ document.addEventListener("focusout", drawStatus);
 const HELP = [
   ["Moving", [["h j k l", "left, down, up, right (or arrows)"], ["w b", "next or previous filled cell"], ["0 $", "start or end of the row"], ["gg G 12G", "top, bottom, row 12"], ["{ } Ctrl+arrow", "edge of the data"], ["Ctrl+D Ctrl+U", "half a page down or up"], ["gt gT", "next or previous tab"], ["/ n N", "search, next, previous"]]],
   ["Editing", [["i a Enter", "edit the cell"], ["s cc", "replace the cell"], ["=", "start a formula; click cells to add them"], ["Enter Tab", "save and type in the cell below or to the right"], ["Esc", "save and stop typing"], ["x dd", "cut the cell, cut the row"], ["yy p P", "copy the row, paste below or above"], ["v V", "select cells or rows, then d y c p"], ["o O", "new row below or above"], ["u Ctrl+R .", "undo, redo, repeat"], ["gc", "cell color"], ["< >", "narrower or wider column"]]],
-  ["App", [[":", "go to the console"], ["Esc", "back to the grid"], ["ai ...", "in the console: ask Claude to change the sheet"], ["Ctrl+`", "show or hide the console"], ["Ctrl+Shift+`", "console below or beside the grid"], ["Ctrl+T", "new tab (right-click a tab for more)"], ["Ctrl+C Ctrl+V", "copy and paste, also with other apps"], ["Ctrl+Shift+C", "copy numbers without units"], [":q ZZ", "hide the window"]]],
+  ["App", [[":", "go to the console"], ["Esc", "back to the grid"], ["ai ...", "in the console: ask Claude to change the sheet"], ["Tab", "in the console: complete what you are typing"], ["Ctrl+`", "show or hide the console"], ["Ctrl+Shift+`", "console below or beside the grid"], ["Ctrl+T", "new tab (right-click a tab for more)"], ["Ctrl+C Ctrl+V", "copy and paste, also with other apps"], ["Ctrl+Shift+C", "copy numbers without units"], [":q ZZ", "hide the window"]]],
 ];
 function showHelp() {
   finish();

@@ -37,6 +37,39 @@ MRU MUR MVR MWK MXN MYR MZN NAD NGN NIO NOK NPR NZD OMR PAB PEN PGK PHP PKR PLN 
 RWF SAR SBD SCR SDG SEK SGD SHP SLE SLL SOS SRD SSP STN SYP SZL THB TJS TMT TND TOP TRY TTD TVD TWD \
 TZS UAH UGX UYU UZS VES VND VUV WST XAF XCD XOF XPF YER ZAR ZMW ZWL";
 
+/// Units worth suggesting, most useful first, with their full names.
+pub const COMMON: &[(&str, &str)] = &[
+    ("USD", "US dollar"), ("EUR", "euro"), ("GBP", "British pound"), ("AUD", "Australian dollar"),
+    ("JPY", "Japanese yen"), ("CAD", "Canadian dollar"), ("NZD", "New Zealand dollar"), ("CHF", "Swiss franc"),
+    ("CNY", "Chinese yuan"), ("INR", "Indian rupee"), ("SGD", "Singapore dollar"), ("HKD", "Hong Kong dollar"),
+    ("KRW", "South Korean won"), ("THB", "Thai baht"), ("IDR", "Indonesian rupiah"), ("MYR", "Malaysian ringgit"),
+    ("PHP", "Philippine peso"), ("VND", "Vietnamese dong"), ("BDT", "Bangladeshi taka"), ("PKR", "Pakistani rupee"),
+    ("AED", "UAE dirham"), ("SAR", "Saudi riyal"), ("TRY", "Turkish lira"), ("ZAR", "South African rand"),
+    ("SEK", "Swedish krona"), ("NOK", "Norwegian krone"), ("DKK", "Danish krone"), ("PLN", "Polish zloty"),
+    ("CZK", "Czech koruna"), ("HUF", "Hungarian forint"), ("MXN", "Mexican peso"), ("BRL", "Brazilian real"),
+    ("km", "kilometres"), ("m", "metres"), ("cm", "centimetres"), ("mm", "millimetres"), ("mi", "miles"),
+    ("ft", "feet"), ("in", "inches"), ("yd", "yards"),
+    ("kg", "kilograms"), ("g", "grams"), ("mg", "milligrams"), ("lb", "pounds"), ("oz", "ounces"),
+    ("st", "stone"), ("t", "tonnes"),
+    ("hours", "hours"), ("min", "minutes"), ("s", "seconds"), ("ms", "milliseconds"), ("days", "days"),
+    ("weeks", "weeks"), ("months", "months"), ("years", "years"),
+    ("kJ", "kilojoules"), ("cal", "food calories"), ("kWh", "kilowatt hours"), ("J", "joules"),
+    ("L", "litres"), ("mL", "millilitres"), ("cups", "cups"), ("tbsp", "tablespoons"), ("tsp", "teaspoons"),
+    ("gal", "gallons"), ("pt", "pints"), ("floz", "fluid ounces"), ("m3", "cubic metres"),
+    ("m2", "square metres"), ("sqft", "square feet"), ("ha", "hectares"), ("acres", "acres"), ("km2", "square kilometres"),
+    ("kmh", "kilometres per hour"), ("mph", "miles per hour"), ("knots", "knots"),
+    ("C", "celsius"), ("F", "fahrenheit"), ("K", "kelvin"),
+    ("W", "watts"), ("kW", "kilowatts"), ("hp", "horsepower"),
+    ("MB", "megabytes"), ("GB", "gigabytes"), ("TB", "terabytes"), ("KB", "kilobytes"), ("MiB", "mebibytes"),
+    ("GiB", "gibibytes"), ("Mbps", "megabits per second"), ("Gbps", "gigabits per second"),
+    ("kPa", "kilopascals"), ("psi", "pounds per square inch"), ("bar", "bars"), ("atm", "atmospheres"),
+    ("deg", "degrees"), ("rad", "radians"), ("Hz", "hertz"), ("rpm", "turns per minute"),
+];
+
+pub fn currencies() -> impl Iterator<Item = &'static str> {
+    CODES.split_whitespace()
+}
+
 /// Codes that are also everyday words; these must be typed in capitals.
 const WORDY: [&str; 15] = [
     "ALL", "TOP", "TRY", "CUP", "GEL", "MOP", "COP", "BOB", "LAK", "SOS", "BAM", "PEN", "MAD",
