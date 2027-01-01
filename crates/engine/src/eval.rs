@@ -24,8 +24,11 @@ impl Eval<'_> {
     }
 
     pub fn eval(&self, e: &Expr) -> Res {
-        // A long sum is a deep tree, so grow the stack when it runs low.
-        stacker::maybe_grow(256 * 1024, 2 * 1024 * 1024, || self.step(e))
+        let level = self.book.level.get();
+        self.book.level.set(level + 1);
+        let v = crate::book::with_stack(|| self.step(e));
+        self.book.level.set(level);
+        v
     }
 
     fn step(&self, e: &Expr) -> Res {
@@ -42,7 +45,20 @@ impl Eval<'_> {
                 Value::Num(n, u) => Ok(Value::Num(-n, u)),
                 v => Ok(Value::num(-number(&v)?)),
             },
-            Expr::Bin(op, a, b) => self.binary(*op, self.scalar(a)?, self.scalar(b)?),
+            Expr::Bin(..) => {
+                // A long sum is a deep tree that leans left. Following it here saves stack.
+                let mut rest = vec![];
+                let mut first = e;
+                while let Expr::Bin(op, a, b) = first {
+                    rest.push((*op, b));
+                    first = a;
+                }
+                let mut v = self.scalar(first)?;
+                for (op, b) in rest.into_iter().rev() {
+                    v = single(self.binary(op, v, self.scalar(b)?)?)?;
+                }
+                Ok(v)
+            }
             Expr::Quantity(e, u) => match self.scalar(e)? {
                 Value::Num(n, old) if old.is_none() => Ok(Value::Num(n, u.clone())),
                 Value::Num(..) => err("#UNIT!", "This value already has a unit. Use \"to\" to convert it"),

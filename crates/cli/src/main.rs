@@ -15,6 +15,8 @@ qcalc - calculate, and drive Quick Calc from scripts and LLM agents
   qcalc get A1:C10 --json        read cells with full-precision values
   type data.tsv | qcalc paste A1  fill cells from tab-separated text
   type cmds.txt | qcalc batch     run one command per line
+  qcalc export FILE              save a copy of everything, which the web version can open too
+  qcalc import FILE              replace everything with such a copy (undo brings it back)
   qcalc mcp                      run as an MCP server over stdin/stdout
   qcalc help                     every command
 
@@ -124,6 +126,19 @@ fn real_main(args: &[String], json: bool, named: Option<&str>, tab_name: Option<
             let msg = format!("{n} cells");
             let _ = book.log_console(source, &line, &msg, true);
             say(&msg);
+            Ok(true)
+        }
+        "export" | "import" => {
+            let [verb, file] = args else { return Err(format!("Use: qcalc {} FILE", args[0])) };
+            let fail = |e: std::io::Error| format!("{file}: {e}");
+            if verb == "export" {
+                std::fs::write(file, book.export()).map_err(fail)?;
+                say(&format!("Saved a copy in {file}"));
+            } else {
+                book.import(source, &std::fs::read_to_string(file).map_err(fail)?)?;
+                let _ = book.log_console(source, &line, "Replaced everything with this file. To go back: undo", true);
+                say("Replaced everything with this file. To go back: qcalc undo");
+            }
             Ok(true)
         }
         "batch" => {

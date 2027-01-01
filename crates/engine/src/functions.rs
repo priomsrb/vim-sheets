@@ -199,6 +199,9 @@ fn rows_of(v: Value) -> Vec<Vec<Value>> {
     }
 }
 
+#[cfg(target_arch = "wasm32")]
+use crate::host::random;
+#[cfg(not(target_arch = "wasm32"))]
 fn random() -> f64 {
     use std::hash::{BuildHasher, Hasher};
     let bits = std::collections::hash_map::RandomState::new().build_hasher().finish();

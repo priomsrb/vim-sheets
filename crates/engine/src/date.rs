@@ -1,5 +1,6 @@
 //! Calendar arithmetic on spreadsheet serial dates (days since 1899-12-30).
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::sync::OnceLock;
 
 /// Days between 1899-12-30 and 1970-01-01.
@@ -146,6 +147,11 @@ pub fn to_iso(s: f64) -> String {
     out
 }
 
+#[cfg(target_arch = "wasm32")]
+pub fn now() -> f64 {
+    crate::host::now() + UNIX_OFFSET as f64
+}
+#[cfg(not(target_arch = "wasm32"))]
 pub fn now() -> f64 {
     use chrono::{Datelike, Timelike};
     let n = chrono::Local::now();
@@ -157,6 +163,7 @@ pub fn today() -> f64 {
     now().floor()
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// The short date pattern from the Windows region settings.
 pub fn system_pattern() -> &'static str {
     static P: OnceLock<String> = OnceLock::new();

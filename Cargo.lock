@@ -2791,6 +2791,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "qcalc-web"
+version = "0.1.0"
+dependencies = [
+ "qcalc-engine",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "quick-calc"
 version = "0.1.0"
 dependencies = [

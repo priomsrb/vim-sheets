@@ -38,7 +38,11 @@ const COMMANDS: &[(&str, &str)] = &[
     ("functions", "list them all"),
     ("undo", "[count]"),
     ("redo", "[count]"),
-    ("ai ", "ask Claude to do something"),
+    #[cfg(target_arch = "wasm32")]
+    ("export", "save a copy of everything as a file"),
+    #[cfg(target_arch = "wasm32")]
+    ("import", "open a saved file"),
+    ("ai ", "ask the AI to do something"),
     ("rates ", "[update]"),
     ("config ", "[key value]"),
     ("help", "[function]"),
@@ -166,7 +170,10 @@ fn arguments(book: &Book, tab: i64, verb: &str, rest: &str) -> Vec<Suggestion> {
         }
         ("ai", []) if !word.is_empty() => {
             l.add("stop", "end the current request");
+            #[cfg(not(target_arch = "wasm32"))]
             l.add("login", "sign in to Claude");
+            #[cfg(target_arch = "wasm32")]
+            l.add("setup", "choose which AI to use");
         }
         (v, _) if COMMANDS.iter().any(|c| c.0.trim_end() == v) => {}
         _ => return calculation(book, tab, &format!("{verb} {rest}")),

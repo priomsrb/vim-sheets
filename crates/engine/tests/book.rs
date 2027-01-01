@@ -216,3 +216,90 @@ fn hostile_input_does_not_crash() {
         assert!(b.run(line).starts_with("ERR"), "{line}");
     }
 }
+
+#[test]
+fn deep_references_stay_quick_and_correct() {
+    let mut b = book();
+    // Each cell uses the one above twice, so working any of them out twice would never end.
+    let mut cells = vec![SetCell { row: 0, col: 0, input: "1".into() }];
+    cells.extend((1..5_000).map(|r| SetCell { row: r, col: 0, input: format!("=MAX({0},{0}+1)-IF({0}>0,0,1)", name(r - 1, 0)) }));
+    // A loop that is longer than one pass reaches.
+    cells.extend((0..1_000).map(|r| SetCell { row: r, col: 1, input: format!("={}+1", name((r + 1) % 1_000, 1)) }));
+    b.book.edit("t", "chain", Edit::Set { tab: 1, cells }).unwrap();
+    assert_eq!(b.get("A5000"), "5000");
+    assert_eq!(b.typed("=A5000*2"), "10000");
+    assert_eq!((b.get("B1"), b.get("B700")), ("#CIRC!".into(), "#CIRC!".into()));
+}
+
+#[test]
+fn a_browser_keeps_everything_as_entries() {
+    use std::collections::BTreeMap;
+    let mut saved: BTreeMap<String, String> = BTreeMap::new();
+    let mut save = |b: &mut Book| {
+        for (k, v) in b.take_changes() {
+            match v {
+                Some(v) => saved.insert(k, v),
+                None => saved.remove(&k),
+            };
+        }
+        saved.clone().into_iter().collect::<Vec<_>>()
+    };
+    let run = |b: &mut Book, l: &str| {
+        let r = qcalc_engine::command::run(b, b.active_tab(), "t", l);
+        assert!(r.ok, "{l}: {}", r.output);
+        r.output
+    };
+    let mut a = Book::from_entries(vec![], "d/MM/yyyy").unwrap();
+    for l in ["set A1 5 kg", "set A2 A1*2", "color A2 red", "width B 90", "def half(x) = x/2", "set A3 half(8)", "tab new Two", "set Two!A1 =Sheet1!A2", "undo", "config theme dark"] {
+        run(&mut a, l);
+    }
+    a.log_console("you", "1+1", "2", true).unwrap();
+    let mut b = Book::from_entries(save(&mut a), "d/MM/yyyy").unwrap();
+    assert!(a.take_changes().is_empty());
+    assert_eq!(b.export(), a.export());
+    assert_eq!((b.setting("theme"), b.console(5).unwrap().len()), (Some("dark"), 1));
+    // Undo and redo carry on where they were.
+    run(&mut b, "redo");
+    assert_eq!(run(&mut b, "get Two!A1"), "A1  10 kg  <- =Sheet1!A2");
+    run(&mut b, "undo 100");
+    assert_eq!(b.tabs.len(), 1);
+    assert_eq!(b.view(1, None).len(), 0);
+    run(&mut b, "redo 100");
+    assert_eq!(run(&mut b, "get Two!A1"), "A1  10 kg  <- =Sheet1!A2");
+    // A new edit ends redo, and a failed edit leaves nothing behind.
+    run(&mut b, "undo 2");
+    run(&mut b, "set A9 1");
+    assert!(!qcalc_engine::command::run(&mut b, 1, "t", "redo").ok);
+    let before = save(&mut b);
+    assert!(b.edit_all("t", "x", vec![Edit::Set { tab: 1, cells: vec![SetCell { row: 0, col: 0, input: "no".into() }] }, Edit::DeleteTab { tab: 99 }]).is_err());
+    assert_eq!(save(&mut b), before);
+    b.clear_console().unwrap();
+    assert!(b.console(5).unwrap().is_empty());
+}
+
+#[test]
+fn files_replace_everything_and_can_be_undone() {
+    let mut a = book();
+    for l in ["set A1 5 kg", "color A1 red", "width B 90", "def half(x) = x/2", "set B1 half(Trip!A1)"] {
+        a.run(l);
+    }
+    a.run("tab new Trip");
+    let trip = a.book.tab_named("Trip").unwrap().id;
+    a.book.edit("t", "t", Edit::Set { tab: trip, cells: vec![SetCell { row: 0, col: 0, input: "8".into() }] }).unwrap();
+    let file = a.book.export();
+    let mut b = book();
+    b.set("C3", "mine");
+    let old = b.book.export();
+    b.book.import("you", &file).unwrap();
+    assert_eq!(b.book.export(), file);
+    let first = b.book.tabs[0].id;
+    assert_eq!(b.book.value(first, 0, 1).display(""), "4");
+    b.run("undo");
+    assert_eq!(b.book.export(), old);
+    b.run("redo");
+    assert_eq!(b.book.export(), file);
+    for bad in ["", "{}", "[1]", r#"{"app":"x","version":1,"tabs":[{"name":"a"}]}"#, r#"{"app":"quick-calc","version":1,"tabs":[{"name":"a","cells":{"A0":{"input":"1"}}}]}"#, r#"{"app":"quick-calc","version":1,"tabs":[{"name":"a","cells":{"A1":{"bg":"red;x"}}}]}"#, r#"{"app":"quick-calc","version":9,"tabs":[{"name":"a"}]}"#] {
+        assert!(b.book.import("you", bad).is_err(), "{bad}");
+    }
+    assert_eq!(b.book.export(), file);
+}

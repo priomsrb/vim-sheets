@@ -1,0 +1,16 @@
+/* Only in the web version. */
+body { font-family: "Segoe UI", system-ui, sans-serif; }
+:root { --mono: "Cascadia Mono", Consolas, ui-monospace, Menlo, monospace; }
+#ai-setup { width: min(560px, 92vw); max-height: 88vh; padding: 18px 24px; border: 1px solid var(--line2); border-radius: 10px; background: var(--bg); color: var(--text); line-height: 1.45; }
+#ai-setup::backdrop { background: rgba(0, 0, 0, .4); }
+#ai-setup h2 { margin: 0 0 8px; font-size: 15px; font-weight: 600; }
+#ai-setup p { margin: 4px 0; color: var(--dim); }
+#ai-setup section { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+#ai-setup label { font-weight: 600; }
+#ai-setup .state { color: var(--accent); }
+#ai-setup a, #help-box a { color: var(--accent); }
+#ai-setup .row { display: flex; gap: 8px; margin: 8px 0; }
+#ai-setup .end { justify-content: flex-end; margin: 14px 0 0; }
+#ai-setup input[type=password] { flex: 1; min-width: 0; font: 12.5px var(--mono); padding: 5px 8px; color: var(--text); background: var(--bg); border: 1px solid var(--line2); border-radius: 5px; }
+#ai-setup button { border: 1px solid var(--line2); color: var(--text); }
+#help-box .about { margin: 18px 0 0; color: var(--dim); }

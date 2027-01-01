@@ -54,6 +54,22 @@ This needs [Claude Code](https://claude.com/claude-code). Type `ai login` once t
 count towards your Claude plan, and the cells and console lines it reads are sent to Anthropic. It is
 given only Quick Calc's tools, so it cannot open your files or run programs.
 
+## Web version
+
+The same calculator runs entirely in a browser, with no server behind it. `npm run web` builds it into
+`web/dist`, which any static host can serve over HTTPS; `npm run web -- --serve` opens it on this
+computer. It needs the WebAssembly target once: `rustup target add wasm32-unknown-unknown`.
+
+- **Sheets are kept in the browser** they were made in, and work offline after the first visit. Nobody
+  else can see them, but clearing the site's data deletes them. File > Save a copy (or `export`) makes
+  a file, and File > Open a copy (or `import`) brings it back or takes it elsewhere.
+- **Moving between the app and the web:** `qcalc export copy.json` and `qcalc import copy.json` use the
+  same file. Opening one replaces everything, and undo brings it back.
+- **`ai`** uses either the model built into desktop Chrome, which is free and runs on the computer, or
+  Claude with the visitor's own API key, which is kept in their browser. `ai setup` shows the choices.
+- **Different from the app:** no tray icon, hotkey, `qcalc` or agents. Browsers keep Ctrl+T for
+  themselves, so Alt+T makes a tab.
+
 ## Agents and scripts
 
 `qcalc.exe` is installed next to the app and works on the same data, whether or not the app is open.
@@ -79,15 +95,18 @@ Needs Rust, Node.js and the Visual Studio C++ build tools.
 npm install
 npm run package   # the installer goes to target/release/bundle/nsis
 npm test          # quit Quick Calc first; the window test opens the real app on temporary data
+npm run test:web  # builds the web version and tests it in Chrome, without a window
 ```
 
 | Folder | What it holds |
 |---|---|
 | `crates/engine` | parsing, calculation, units, dates, storage, undo and commands |
 | `crates/cli` | `qcalc`, including the MCP server |
+| `crates/web` | the engine as WebAssembly |
+| `web` | the web version: browser storage, clipboard, files, `ai`, and its build |
 | `app` | the window, tray, hotkey and clipboard (Tauri) |
 | `ui` | the grid and console, in plain JavaScript with no build step |
-| `tests/ui.mjs` | the end-to-end window test |
+| `tests` | the window tests, for the app and the web version |
 
 Set `QCALC_DB` to use a different data file.
 

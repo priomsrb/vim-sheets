@@ -1,114 +1,37 @@
 // Drives the real app window through WebView2's debugging port, on a temporary workbook.
 // Run with: node tests/ui.mjs [path to quick-calc.exe]   (build it and qcalc first)
 // Quit Quick Calc before running it, because only one copy can be open.
+//
+// node tests/ui.mjs web   runs the same tests in Chrome on the web version (npm run web first),
+// except for those about other programs. tests/web.mjs has the ones that only it needs.
 import { spawn, execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname, resolve } from "node:path";
+import { attach, chrome, is, report, result, sleep, until } from "./driver.mjs";
+import { serve } from "../web/serve.mjs";
 
-const exe = resolve(process.argv[2] ?? "target/debug/quick-calc.exe");
-const shots = process.env.SHOTS;
+const web = process.argv[2] === "web";
+const exe = resolve((!web && process.argv[2]) || "target/debug/quick-calc.exe");
 const dir = mkdtempSync(join(tmpdir(), "qcalc-ui-"));
-const PORT = 9333;
+const PORT = web ? 9334 : 9333;
 const env = {
   ...process.env, QCALC_DB: join(dir, "t.db"), QCALC_DATE_FORMAT: "d/MM/yyyy", WEBVIEW2_USER_DATA_FOLDER: join(dir, "web"),
   WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PORT}`,
 };
 env.QCALC_CLAUDE = join(dir, "claude.cmd");
 writeFileSync(env.QCALC_CLAUDE, `@"${process.execPath}" "${join(import.meta.dirname, "fake-claude.mjs")}" %*\r\n`);
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const cli = (...a) => execFileSync(join(dirname(exe), "qcalc.exe"), a, { env, encoding: "utf8" }).trim();
 const ps = (c) => execFileSync("powershell", ["-NoProfile", "-Command", c], { encoding: "utf8" });
 
-const app = spawn(exe, [], { env, stdio: "ignore" });
-let ws, id = 0, passed = 0;
-const waiting = new Map(), problems = [], failed = [];
 
-async function connect() {
-  for (let i = 0; i < 100; i++) {
-    try {
-      const page = (await (await fetch(`http://127.0.0.1:${PORT}/json`)).json()).find((p) => p.type === "page");
-      if (page) {
-        ws = new WebSocket(page.webSocketDebuggerUrl);
-        await new Promise((ok, no) => { ws.onopen = ok; ws.onerror = no; });
-        ws.onmessage = (m) => {
-          const d = JSON.parse(m.data);
-          if (d.id) waiting.get(d.id)?.(d);
-          if (d.method === "Runtime.exceptionThrown") problems.push(d.params.exceptionDetails.exception?.description ?? "exception");
-          if (d.method === "Log.entryAdded") console.log("  log:", d.params.entry.text.slice(0, 300));
-          if (d.method === "Runtime.consoleAPICalled") {
-            const text = d.params.args.map((a) => a.value).join(" ");
-            if (d.params.type === "error") problems.push(text); else console.log("  page:", text);
-          }
-        };
-        return;
-      }
-    } catch { /* not up yet */ }
-    await sleep(100);
-  }
-  throw new Error("The app did not start");
-}
-const send = (method, params = {}) => new Promise((ok) => {
-  ws.send(JSON.stringify({ id: ++id, method, params }));
-  waiting.set(id, (d) => { waiting.delete(d.id); ok(d.result ?? d); });
-});
-async function js(expression) {
-  const r = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
-  if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? "script failed");
-  return r.result.value;
-}
-const settle = async () => { await js("queue"); await sleep(25); await js("queue"); };
-
-const CODES = { Escape: 27, Enter: 13, Tab: 9, Delete: 46, ArrowUp: 38, ArrowDown: 40, ArrowLeft: 37, ArrowRight: 39, F1: 112, F2: 113 };
-async function key(k, { ctrl = false, shift = false } = {}) {
-  const code = CODES[k] ?? (/[a-z0-9]/i.test(k) ? k.toUpperCase().charCodeAt(0) : 0);
-  const text = k.length === 1 && !ctrl ? k : k === "Enter" ? "\r" : undefined;
-  const p = { key: k, windowsVirtualKeyCode: code, modifiers: (ctrl ? 2 : 0) + (shift ? 8 : 0), text };
-  await send("Input.dispatchKeyEvent", { type: text ? "keyDown" : "rawKeyDown", ...p });
-  await send("Input.dispatchKeyEvent", { type: "keyUp", ...p, text: undefined });
-}
-/** Presses keys one by one: "3jdd", with names such as <Esc> and <C-v>. */
-async function keys(s) {
-  for (const [, name, ch] of s.matchAll(/<([^>]+)>|(.)/gs)) {
-    if (ch) await key(ch);
-    else if (name === "lt") await key("<");
-    else if (/^C-/.test(name)) await key(name.slice(2), { ctrl: true });
-    else if (/^S-/.test(name)) await key(name.slice(2), { shift: true });
-    else await key({ Esc: "Escape", CR: "Enter", Up: "ArrowUp", Down: "ArrowDown", Left: "ArrowLeft", Right: "ArrowRight", Del: "Delete" }[name] ?? name);
-  }
-  await settle();
-}
-async function type(s) { await send("Input.insertText", { text: s }); }
-async function enter(s) { await keys("s"); await type(s); await keys("<CR><Esc>"); }
-async function command(s) { await keys(":"); await type(s); await keys("<CR>"); await keys("<Esc>"); }
-async function mouse(type, x, y, o = {}) { await send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: 1, clickCount: 1, ...o }); }
-const spot = (r, c) => js(`(() => { const b = sheet.getBoundingClientRect(); return [b.left + HEAD_W + colX(${c}) - grid.scrollLeft + 20, b.top + HEAD_H + ${r} * ROW_H - grid.scrollTop + 10]; })()`);
-async function click(r, c, o) { const [x, y] = await spot(r, c); await mouse("mousePressed", x, y, o); await mouse("mouseReleased", x, y, o); await settle(); }
-async function dragTo(a, b) { const p = await spot(...a), q = await spot(...b); await mouse("mousePressed", ...p); await mouse("mouseMoved", ...q); await mouse("mouseReleased", ...q); await settle(); }
-const shown = (name) => js(`(() => { const t = [...S.cells.values()].find(x => cellName(x.row, x.col) === "${name}"); return t?.display ?? ""; })()`);
-const cursor = () => js("cellName(S.cur.r, S.cur.c)");
-async function shot(name) {
-  if (!shots) return;
-  mkdirSync(shots, { recursive: true });
-  const r = await send("Page.captureScreenshot", { format: "png" });
-  writeFileSync(join(shots, `${name}.png`), Buffer.from(r.data, "base64"));
-}
-function is(got, want, what) {
-  if (JSON.stringify(got) === JSON.stringify(want)) passed++;
-  else failed.push(`${what}: got ${JSON.stringify(got)}, want ${JSON.stringify(want)}`);
-}
-async function until(f, want, what, ms = 3000) {
-  const end = Date.now() + ms;
-  let got;
-  do { got = await f(); if (JSON.stringify(got) === JSON.stringify(want)) break; await sleep(50); } while (Date.now() < end);
-  is(got, want, what);
-}
+const app = web ? chrome(dir, PORT) : spawn(exe, [], { env, stdio: "ignore" });
+const page = await attach(PORT, { web });
+const { send, js, settle, key, keys, type, enter, command, mouse, click, dragTo, shown, cursor, shot, problems } = page;
 
 async function tests() {
-  await send("Runtime.enable");
-  await send("Log.enable");
-  await send("Page.enable");
-  await send("Emulation.setFocusEmulationEnabled", { enabled: true });
+  await page.start();
+  if (web) await send("Page.navigate", { url: (await serve()).url });
   await until(() => js("typeof S !== 'undefined' && S.ready"), true, "starts");
   await sleep(400); // the window appears and takes the focus
   await js("grid.focus()");
@@ -161,11 +84,13 @@ async function tests() {
   is(await js("S.console.at(-1).output"), "1,165.00 AUD", "console calculates");
   await command("nonsense"); is(await js("S.console.at(-1).ok"), false, "console errors");
   await keys(":"); await keys("<Up><Up>"); is(await js("line.value"), "B5 / 2", "console history"); await js("line.value = ''"); await keys("<Esc>");
+  if (!web) {
   cli("set", "A7", "Agent was here"); cli("set", "A5:D5", "color", "teal");
   await until(() => shown("A7"), "Agent was here", "agent edits appear live");
   await until(() => js("S.console.at(-1).source"), "agent", "agent commands appear in the console");
   await keys("2u"); is([await shown("A7"), await js("at(4,1).bg")], ["", "green"], "undo the agent's changes");
   await keys("<C-r>"); is(await shown("A7"), "Agent was here", "redo"); await keys("u");
+  }
 
   // Results go on the line below
   is(await js("(() => { const e = log.lastChild; return e.querySelector('.out').getBoundingClientRect().top >= e.querySelector('.in').getBoundingClientRect().bottom; })()"), true, "results are on the next line");
@@ -207,6 +132,7 @@ async function tests() {
   await js("line.value = ''; hideOffers()"); await keys("<Esc>");
 
   // Asking the AI
+  if (!web) {
   const last = (n = 1) => js(`(({ source, input, output, ok }) => [source, input, output, ok])(S.console.at(-${n}))`);
   const idle = (what) => until(() => js("$('ai').hidden"), true, what, 15000);
   const before = await js("JSON.stringify([...S.cells])"), lines = await js("S.console.length");
@@ -230,6 +156,7 @@ async function tests() {
   await keys("<Esc>"); await keys("u"); is(await shown("H1"), "", "a stopped request can be undone");
   await command("ai signed out"); await until(async () => (await last())[2], "Claude is not signed in. Type: ai login", "explains signing in", 15000);
   await idle("ready again"); await command("ai"); is((await last())[3], false, "ai alone explains itself");
+  }
 
   // Tabs
   await keys("<C-t>"); is(await js("S.tabs.length"), 2, "new tab");
@@ -240,8 +167,9 @@ async function tests() {
   await keys("6G"); await enter("half(10)"); is(await shown("A6"), "5", "own functions"); await keys("u");
 
   // Copy and paste, including with other programs
-  const kinds = ps("Add-Type -A System.Windows.Forms; $d=[Windows.Forms.Clipboard]::GetDataObject(); if($d -and $d.GetFormats().Count -and -not [Windows.Forms.Clipboard]::ContainsText()){'other'}else{'text'}").trim();
-  if (kinds === "other") console.log("  skipped clipboard tests, to keep the image or files you have copied");
+  const kinds = web ? "web" : ps("Add-Type -A System.Windows.Forms; $d=[Windows.Forms.Clipboard]::GetDataObject(); if($d -and $d.GetFormats().Count -and -not [Windows.Forms.Clipboard]::ContainsText()){'other'}else{'text'}").trim();
+  if (web) { /* in tests/web.mjs */ }
+  else if (kinds === "other") console.log("  skipped clipboard tests, to keep the image or files you have copied");
   else {
     const mine = Buffer.from(ps("$t=Get-Clipboard -Raw; if($t){[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($t))}").trim(), "base64").toString();
     const put = (t) => ps(`Set-Clipboard -Value ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${Buffer.from(t).toString("base64")}')))`);
@@ -277,7 +205,7 @@ async function tests() {
   // Themes
   for (const t of ["dark", "light"]) {
     await command(`config theme ${t}`);
-    await until(() => js("matchMedia('(prefers-color-scheme: dark)').matches"), t === "dark", `${t} theme`);
+    await until(() => js("getComputedStyle(document.body).backgroundColor"), t === "dark" ? "rgb(27, 27, 26)" : "rgb(255, 255, 255)", `${t} theme`);
     await sleep(200);
     await shot(t);
   }
@@ -285,7 +213,8 @@ async function tests() {
   // A large sheet stays quick
   const rows = Array.from({ length: 20000 }, (_, i) => `${i}\t=A${i + 1}*2`).join("\n");
   await command("tab new Big");
-  execFileSync(join(dirname(exe), "qcalc.exe"), ["--tab", "Big", "paste", "A1"], { env, input: rows });
+  if (web) await js(`edit("big", { op: "paste", tab: S.tab, row: 0, col: 0, origin: null, cells: ${JSON.stringify(rows.split("\n").map((l) => l.split("\t").map((input) => ({ input }))))} })`);
+  else execFileSync(join(dirname(exe), "qcalc.exe"), ["--tab", "Big", "paste", "A1"], { env, input: rows });
   await until(() => shown("B20000"), "39998", "40,000 cells load", 15000);
   await keys("G0"); is(await cursor(), "A20000", "G in a large sheet");
   const t0 = Date.now(); await enter("1"); console.log(`  an edit with 40,000 cells takes ${Date.now() - t0} ms`);
@@ -294,18 +223,15 @@ async function tests() {
 }
 
 try {
-  await connect();
   await tests();
 } catch (e) {
-  failed.push(`stopped: ${e.stack}`);
+  result.failed.push(`stopped: ${e.stack}`);
   await shot("failure").catch(() => {});
 } finally {
   if (problems.length) console.log("  script errors:", problems);
-  ws?.close();
+  page.close();
   app.kill();
   await sleep(500);
-  try { rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }); } catch { /* WebView2 may still be closing */ }
+  try { rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }); } catch { /* the browser may still be closing */ }
 }
-console.log(`${passed} passed, ${failed.length} failed`);
-for (const f of failed) console.log(`  FAILED ${f}`);
-process.exit(failed.length ? 1 : 0);
+process.exit(report());

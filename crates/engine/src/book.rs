@@ -1,6 +1,6 @@
-//! The workbook: tabs of cells kept in memory and saved to SQLite on every change.
+//! The workbook: tabs of cells kept in memory and saved to a [`Store`] on every change.
 //!
-//! The app and the command line tool may have the same file open. Each write happens in a
+//! The app and the command line tool may have the same data open. Each write happens in a
 //! transaction that first reloads if the other side changed anything, so neither overwrites
 //! the other, and undo history is shared.
 
@@ -10,10 +10,11 @@ use crate::functions;
 use crate::parser::{self, Options, Parsed, RefNode, MAX_COL, MAX_ROW};
 use crate::units::Rates;
 use crate::value::{CalcError, Value};
-use rusqlite::{params, Connection, OptionalExtension};
+use crate::store::{Memory, Past, Store};
 use serde::{Deserialize, Serialize};
-use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap};
+use std::cell::{Cell as Slot, RefCell};
+use std::collections::{BTreeMap, HashMap, HashSet};
+#[cfg(not(target_arch = "wasm32"))]
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -21,8 +22,6 @@ pub type Result<T> = std::result::Result<T, String>;
 
 pub const COLORS: [&str; 9] =
     ["red", "orange", "yellow", "green", "teal", "blue", "purple", "pink", "gray"];
-const HISTORY_LIMIT: i64 = 1000;
-const CONSOLE_LIMIT: i64 = 500;
 const MAX_INPUT: usize = 50_000;
 /// Keeps one edit from filling memory, for example coloring a million rows.
 const MAX_CELLS_PER_EDIT: u64 = 500_000;
@@ -63,6 +62,28 @@ pub enum Change {
     Tab { id: i64, before: Option<TabMeta>, after: Option<TabMeta> },
     Width { tab: i64, col: u32, before: Option<f64>, after: Option<f64> },
     Func { key: String, before: Option<Func>, after: Option<Func> },
+}
+
+const APP: &str = "quick-calc";
+const NOT_OURS: &str = "This is not a Quick Calc file, or it is damaged";
+
+/// A workbook as an exported file, with cells by name such as A1.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Copy {
+    app: String,
+    version: u32,
+    tabs: Vec<TabCopy>,
+    #[serde(default)]
+    functions: Vec<Func>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct TabCopy {
+    name: String,
+    #[serde(default)]
+    cells: BTreeMap<String, Cell>,
+    #[serde(default)]
+    widths: BTreeMap<String, f64>,
 }
 
 /// An inclusive block of cells.
@@ -130,6 +151,8 @@ pub enum Edit {
     Width { tab: i64, col: u32, width: Option<f64> },
     Define { name: String, params: String, body: String },
     Undefine { name: String },
+    /// Swaps the whole workbook for another.
+    Replace { copy: Copy },
 }
 
 /// What a cell's input turned out to be.
@@ -154,7 +177,7 @@ pub struct CellView {
     pub note: Option<String>,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ConsoleLine {
     pub id: i64,
     pub source: String,
@@ -171,9 +194,26 @@ pub struct Undone {
     pub at: Option<(i64, u32, u32)>,
 }
 
+/// How many expressions may be computed inside each other before further cells are put off.
+const MAX_LEVEL: u32 = 150;
+
+fn circular() -> Value {
+    Value::Err(CalcError { code: "#CIRC!", msg: "This formula depends on itself".into() })
+}
+
+/// Runs `f` with enough stack for a deeply nested formula.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn with_stack<T>(f: impl FnOnce() -> T) -> T {
+    stacker::maybe_grow(512 * 1024, 4 * 1024 * 1024, f)
+}
+/// A browser's stack cannot grow. The limits on nesting keep within it.
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn with_stack<T>(f: impl FnOnce() -> T) -> T {
+    f()
+}
+
 pub struct Book {
-    conn: Connection,
-    pub path: PathBuf,
+    store: Box<dyn Store>,
     /// Edits made in a row under the same group undo and redo as one step.
     pub group: Option<String>,
     pub tabs: Vec<Tab>,
@@ -181,16 +221,22 @@ pub struct Book {
     settings: BTreeMap<String, String>,
     rates: Rates,
     date_format: String,
-    seen: i64,
     contents: RefCell<HashMap<String, Arc<Content>>>,
     /// None marks a cell that is being computed, which is how loops are noticed.
     values: RefCell<HashMap<(i64, u32, u32), Option<Value>>>,
     extents: RefCell<HashMap<i64, (u32, u32)>>,
+    /// How many cells are being computed inside each other.
+    depth: Slot<u32>,
+    /// How many expressions are, which is what uses the stack.
+    pub(crate) level: Slot<u32>,
+    /// A cell that was put off for being too deep.
+    deep: RefCell<Vec<(i64, u32, u32)>>,
     day: f64,
 }
 
 /// The default file. It is in the home folder rather than AppData because Windows gives
 /// packaged apps (which may launch the command line tool) a private copy of AppData.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn default_path() -> PathBuf {
     if let Some(p) = std::env::var_os("QCALC_DB") {
         return p.into();
@@ -199,65 +245,47 @@ pub fn default_path() -> PathBuf {
     Path::new(&home).join(".quick-calc").join("quick-calc.db")
 }
 
-fn sql<T>(r: rusqlite::Result<T>) -> Result<T> {
-    r.map_err(|e| format!("Could not save or load: {e}"))
-}
-
 impl Book {
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn open(path: &Path) -> Result<Book> {
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| format!("Could not create {}: {e}", dir.display()))?;
-        }
-        let conn = sql(Connection::open(path))?;
-        sql(conn.busy_timeout(std::time::Duration::from_secs(5)))?;
-        sql(conn.execute_batch(
-            "PRAGMA journal_mode = WAL;
-             PRAGMA synchronous = NORMAL;
-             CREATE TABLE IF NOT EXISTS tabs (id INTEGER PRIMARY KEY, name TEXT NOT NULL, pos REAL NOT NULL);
-             CREATE TABLE IF NOT EXISTS cells (tab INTEGER, row INTEGER, col INTEGER, input TEXT NOT NULL, bg TEXT,
-                 PRIMARY KEY (tab, row, col)) WITHOUT ROWID;
-             CREATE TABLE IF NOT EXISTS widths (tab INTEGER, col INTEGER, width REAL, PRIMARY KEY (tab, col)) WITHOUT ROWID;
-             CREATE TABLE IF NOT EXISTS funcs (key TEXT PRIMARY KEY, name TEXT, params TEXT, body TEXT);
-             CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-             CREATE TABLE IF NOT EXISTS history (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER DEFAULT (unixepoch()),
-                 source TEXT, label TEXT, changes TEXT, undone INTEGER DEFAULT 0, grp TEXT);
-             CREATE TABLE IF NOT EXISTS console (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER DEFAULT (unixepoch()),
-                 source TEXT, input TEXT, output TEXT, ok INTEGER);
-             INSERT INTO tabs SELECT 1, 'Sheet1', 1.0 WHERE NOT EXISTS (SELECT 1 FROM tabs);",
-        ))?;
-        // Files from before groups existed. Another process may add the column at the same moment.
-        if conn.prepare("SELECT grp FROM history").is_err() {
-            let added = conn.execute_batch("ALTER TABLE history ADD COLUMN grp TEXT");
-            if conn.prepare("SELECT grp FROM history").is_err() {
-                sql(added)?;
-            }
-        }
+        Book::with(Box::new(crate::sqlite::Sqlite::open(path)?), date::system_pattern())
+    }
+
+    /// A workbook kept by someone else, such as a browser: it starts from these saved entries,
+    /// and [`Book::take_changes`] says what to save after each call.
+    pub fn from_entries(entries: Vec<(String, String)>, date_format: &str) -> Result<Book> {
+        Book::with(Box::new(Memory::new(entries)), date_format)
+    }
+
+    fn with(store: Box<dyn Store>, date_format: &str) -> Result<Book> {
         let mut book = Book {
-            conn,
-            path: path.into(),
+            store,
             group: None,
             tabs: vec![],
             funcs: BTreeMap::new(),
             settings: BTreeMap::new(),
             rates: Rates::new(),
-            date_format: date::system_pattern().into(),
-            seen: 0,
+            date_format: date_format.into(),
             contents: RefCell::default(),
             values: RefCell::default(),
             extents: RefCell::default(),
+            depth: Slot::new(0),
+            level: Slot::new(0),
+            deep: RefCell::default(),
             day: date::today(),
         };
         book.reload()?;
         Ok(book)
     }
 
-    fn data_version(&self) -> Result<i64> {
-        sql(self.conn.query_row("PRAGMA data_version", [], |r| r.get(0)))
+    /// Entries to save (or, without a value, to delete) since the last call.
+    pub fn take_changes(&mut self) -> Vec<(String, Option<String>)> {
+        self.store.take_changes()
     }
 
     /// Picks up changes made by another process, or a new day. True when anything changed.
     pub fn refresh(&mut self) -> Result<bool> {
-        if self.data_version()? != self.seen {
+        if self.store.changed()? {
             self.reload()?;
             return Ok(true);
         }
@@ -269,55 +297,84 @@ impl Book {
     }
 
     fn reload(&mut self) -> Result<()> {
-        self.seen = self.data_version()?;
-        let c = &self.conn;
-        let mut tabs: Vec<Tab> = sql(c
-            .prepare("SELECT id, name, pos FROM tabs")
-            .and_then(|mut s| {
-                s.query_map([], |r| {
-                    Ok(Tab {
-                        id: r.get(0)?,
-                        meta: TabMeta { name: r.get(1)?, pos: r.get(2)? },
-                        cells: BTreeMap::new(),
-                        widths: BTreeMap::new(),
-                    })
-                })?
-                .collect()
-            }))?;
-        tabs.sort_by(|a, b| a.meta.pos.total_cmp(&b.meta.pos));
-        let index: HashMap<i64, usize> = tabs.iter().enumerate().map(|(i, t)| (t.id, i)).collect();
-        sql((|| {
-            let mut s = c.prepare("SELECT tab, row, col, input, bg FROM cells ORDER BY tab, row, col")?;
-            let mut rows = s.query([])?;
-            while let Some(r) = rows.next()? {
-                if let Some(i) = index.get(&r.get(0)?) {
-                    tabs[*i].cells.insert((r.get(1)?, r.get(2)?), Cell { input: r.get(3)?, bg: r.get(4)? });
-                }
-            }
-            let mut s = c.prepare("SELECT tab, col, width FROM widths")?;
-            let mut rows = s.query([])?;
-            while let Some(r) = rows.next()? {
-                if let Some(i) = index.get(&r.get(0)?) {
-                    tabs[*i].widths.insert(r.get(1)?, r.get(2)?);
-                }
-            }
-            Ok(())
-        })())?;
-        let funcs = sql(c.prepare("SELECT key, name, params, body FROM funcs").and_then(|mut s| {
-            s.query_map([], |r| Ok((r.get(0)?, Func { name: r.get(1)?, params: r.get(2)?, body: r.get(3)? })))?.collect()
-        }))?;
-        let settings: BTreeMap<String, String> = sql(c
-            .prepare("SELECT key, value FROM settings")
-            .and_then(|mut s| s.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect()))?;
-        self.rates = settings.get("rates").and_then(|s| serde_json::from_str(s).ok()).unwrap_or_default();
-        self.tabs = tabs;
-        if self.funcs != funcs {
-            self.funcs = funcs;
+        let saved = self.store.load()?;
+        self.tabs = saved.tabs;
+        self.tabs.sort_by(|a, b| a.meta.pos.total_cmp(&b.meta.pos));
+        self.rates = saved.settings.get("rates").and_then(|s| serde_json::from_str(s).ok()).unwrap_or_default();
+        if self.funcs != saved.funcs {
+            self.funcs = saved.funcs;
             self.contents.borrow_mut().clear();
         }
-        self.settings = settings;
+        self.settings = saved.settings;
         self.recompute();
         Ok(())
+    }
+
+    /// The whole workbook as a file to keep or give to someone.
+    pub fn export(&self) -> String {
+        let tabs = self.tabs.iter().map(|t| TabCopy {
+            name: t.meta.name.clone(),
+            cells: t.cells.iter().map(|((r, c), x)| (parser::cell_name(*r, *c), x.clone())).collect(),
+            widths: t.widths.iter().map(|(c, w)| (parser::col_name(*c), *w)).collect(),
+        });
+        let copy = Copy { app: APP.into(), version: 1, tabs: tabs.collect(), functions: self.funcs.values().cloned().collect() };
+        serde_json::to_string_pretty(&copy).unwrap_or_default()
+    }
+
+    /// Replaces everything with an exported file, as one step that can be undone.
+    pub fn import(&mut self, source: &str, text: &str) -> Result<()> {
+        let copy: Copy = serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|_| NOT_OURS)?;
+        if copy.app != APP || copy.tabs.is_empty() {
+            return Err(NOT_OURS.into());
+        }
+        if copy.version > 1 {
+            return Err("This file is from a newer version of Quick Calc".into());
+        }
+        self.edit(source, "open a file", Edit::Replace { copy }).map(|_| ())
+    }
+
+    fn replace(&mut self, copy: Copy, log: &mut Vec<Change>) -> Result<()> {
+        for t in self.tabs.clone() {
+            self.remove_tab(t, log);
+        }
+        for (key, f) in self.funcs.clone() {
+            self.record(Change::Func { key, before: Some(f), after: None }, log);
+        }
+        for f in copy.functions {
+            self.apply(Edit::Define { name: f.name, params: f.params, body: f.body }, log)?;
+        }
+        // Undo keeps the old tabs' numbers, so the new ones need others.
+        let first = log.iter().filter_map(|c| if let Change::Tab { id, .. } = c { Some(*id) } else { None }).max().unwrap_or(0) + 1;
+        let place = |name: &str| -> Option<(u32, u32)> {
+            let at = name.find(|c: char| c.is_ascii_digit())?;
+            Some((name[at..].parse::<u32>().ok()?.checked_sub(1)?, parser::col_number(&name[..at])?))
+        };
+        for (i, t) in copy.tabs.into_iter().enumerate() {
+            let (id, name) = (first + i as i64, self.check_name(&t.name, None)?);
+            self.record(Change::Tab { id, before: None, after: Some(TabMeta { name, pos: i as f64 + 1.0 }) }, log);
+            for (at, cell) in t.cells {
+                let (row, col) = place(&at).ok_or_else(|| format!("This file has a damaged cell: {at}"))?;
+                let bg = cell.bg.as_deref().map(parse_color).transpose()?.flatten();
+                let input = self.normalize(&cell.input)?;
+                self.put(id, row, col, Cell { input, bg }, log)?;
+            }
+            for (col, w) in t.widths {
+                let col = parser::col_number(&col).ok_or_else(|| format!("This file has a damaged column: {col}"))?;
+                self.apply(Edit::Width { tab: id, col, width: Some(w) }, log)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn remove_tab(&mut self, t: Tab, log: &mut Vec<Change>) {
+        let tab = t.id;
+        for ((row, col), cell) in t.cells {
+            self.record(Change::Cell { tab, row, col, before: Some(cell), after: None }, log);
+        }
+        for (col, w) in t.widths {
+            self.record(Change::Width { tab, col, before: Some(w), after: None }, log);
+        }
+        self.record(Change::Tab { id: tab, before: Some(t.meta), after: None }, log);
     }
 
     fn recompute(&mut self) {
@@ -331,24 +388,24 @@ impl Book {
 
     /// Runs `f` holding the file's write lock, on up-to-date data. Undoes everything on error.
     fn write<T>(&mut self, f: impl FnOnce(&mut Book) -> Result<T>) -> Result<T> {
-        sql(self.conn.execute_batch("BEGIN IMMEDIATE"))?;
+        self.store.begin()?;
         let result = (|| {
-            if self.data_version()? != self.seen {
+            if self.store.changed()? {
                 self.reload()?;
             }
             f(self)
         })();
         match result {
             Ok(v) => {
-                if let Err(e) = sql(self.conn.execute_batch("COMMIT")) {
-                    let _ = self.conn.execute_batch("ROLLBACK");
+                if let Err(e) = self.store.commit() {
+                    self.store.rollback();
                     self.reload()?;
                     return Err(e);
                 }
                 Ok(v)
             }
             Err(e) => {
-                let _ = self.conn.execute_batch("ROLLBACK");
+                self.store.rollback();
                 self.reload()?;
                 Err(e)
             }
@@ -426,18 +483,50 @@ impl Book {
     }
 
     pub fn value(&self, tab: i64, row: u32, col: u32) -> Value {
+        let key = (tab, row, col);
+        if self.depth.get() > 0 {
+            return self.compute(key);
+        }
+        let v = self.compute(key);
+        if self.deep.borrow().is_empty() {
+            return v;
+        }
+        // Some cells were too deep to reach. Work those out first, from the top again, and then
+        // come back, so that a chain of any length needs little stack.
+        let mut waiting = vec![key];
+        let mut started = HashSet::from([key]);
+        waiting.append(&mut self.deep.borrow_mut());
+        while let Some(k) = waiting.last().copied() {
+            self.compute(k);
+            let more = self.deep.take();
+            if more.is_empty() {
+                waiting.pop();
+                continue;
+            }
+            started.insert(k);
+            for d in more {
+                if started.contains(&d) {
+                    // Getting back to a cell that waits for this one is a loop.
+                    self.values.borrow_mut().insert(d, Some(circular()));
+                } else {
+                    waiting.push(d);
+                }
+            }
+        }
+        self.compute(key)
+    }
+
+    fn compute(&self, key: (i64, u32, u32)) -> Value {
+        let (tab, row, col) = key;
         let Some(cell) = self.tab(tab).and_then(|t| t.cells.get(&(row, col))) else {
             return Value::Empty;
         };
         if cell.input.is_empty() {
             return Value::Empty;
         }
-        let key = (tab, row, col);
         match self.values.borrow().get(&key) {
             Some(Some(v)) => return v.clone(),
-            Some(None) => {
-                return Value::Err(CalcError { code: "#CIRC!", msg: "This formula depends on itself".into() })
-            }
+            Some(None) => return circular(),
             None => {}
         }
         let content = self.content(&cell.input);
@@ -445,11 +534,24 @@ impl Book {
             Content::Text(s) => Value::Text(s.clone()),
             Content::Bad(e) => Value::Err(CalcError { code: "#ERROR!", msg: e.clone() }),
             Content::Formula(p) => {
+                let depth = self.depth.get();
+                if !self.deep.borrow().is_empty() {
+                    // Something was put off already, so this pass has no result.
+                    return Value::Empty;
+                }
+                if depth > 0 && self.level.get() >= MAX_LEVEL {
+                    self.deep.borrow_mut().push(key);
+                    return Value::Empty;
+                }
                 self.values.borrow_mut().insert(key, None);
-                // Long chains of cells recurse deeply, so grow the stack when it runs low.
-                let v = stacker::maybe_grow(512 * 1024, 4 * 1024 * 1024, || {
-                    Eval { book: self, tab, at: Some((row, col)) }.scalar(&p.expr)
-                });
+                self.depth.set(depth + 1);
+                let v = with_stack(|| Eval { book: self, tab, at: Some((row, col)) }.scalar(&p.expr));
+                self.depth.set(depth);
+                if !self.deep.borrow().is_empty() {
+                    // Based on a cell that was put off, so this is not the real value yet.
+                    self.values.borrow_mut().remove(&key);
+                    return Value::Empty;
+                }
                 v.unwrap_or_else(Value::Err)
             }
         };
@@ -475,7 +577,7 @@ impl Book {
             None => self.parse(text, 0, true).or_else(|_| self.parse(text, 0, false)),
         };
         match parsed {
-            Ok(p) => stacker::maybe_grow(512 * 1024, 4 * 1024 * 1024, || {
+            Ok(p) => with_stack(|| {
                 Eval { book: self, tab, at: None }.eval(&p.expr).unwrap_or_else(Value::Err)
             }),
             Err(e) => Value::Err(CalcError { code: "#ERROR!", msg: e }),
@@ -561,57 +663,42 @@ impl Book {
             if log.is_empty() {
                 return Ok(false);
             }
-            b.persist(&log, true)?;
+            b.store.persist(&log, true)?;
             let json = serde_json::to_string(&log).map_err(|e| e.to_string())?;
-            sql((|| {
-                b.conn.execute("DELETE FROM history WHERE undone = 1", [])?;
-                b.conn.execute(
-                    "INSERT INTO history (source, label, changes, grp) VALUES (?, ?, ?, ?)",
-                    params![source, label, json, b.group],
-                )?;
-                b.conn.execute(
-                    "DELETE FROM history WHERE id <= (SELECT max(id) FROM history) - ?",
-                    [HISTORY_LIMIT],
-                )
-            })())?;
+            let group = b.group.clone();
+            b.store.add_history(source, label, &json, group.as_deref())?;
             b.recompute();
             Ok(true)
         })
     }
 
     pub fn undo(&mut self) -> Result<Option<Undone>> {
-        self.step("SELECT id, source, label, changes, grp FROM history WHERE undone = 0 ORDER BY id DESC LIMIT 1", false)
+        self.step(false)
     }
 
     pub fn redo(&mut self) -> Result<Option<Undone>> {
-        self.step("SELECT id, source, label, changes, grp FROM history WHERE undone = 1 ORDER BY id LIMIT 1", true)
+        self.step(true)
     }
 
     /// Undoes or redoes the next change, along with the rest of its group.
-    fn step(&mut self, query: &str, forward: bool) -> Result<Option<Undone>> {
-        type Row = (i64, String, String, String, Option<String>);
+    fn step(&mut self, forward: bool) -> Result<Option<Undone>> {
         self.write(|b| {
             let mut done: Option<Undone> = None;
             let mut group = None;
             let mut count = 0;
-            loop {
-                let row: Option<Row> = sql(b
-                    .conn
-                    .query_row(query, [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))
-                    .optional())?;
-                let Some((id, source, label, json, grp)) = row else { break };
+            while let Some(Past { id, source, label, changes, group: grp }) = b.store.next_history(forward)? {
                 if count > 0 && (grp.is_none() || grp != group) {
                     break;
                 }
-                let mut log: Vec<Change> = serde_json::from_str(&json).map_err(|e| e.to_string())?;
+                let mut log: Vec<Change> = serde_json::from_str(&changes).map_err(|e| e.to_string())?;
                 if !forward {
                     log.reverse();
                 }
                 for c in &log {
                     b.replay(c, forward);
                 }
-                b.persist(&log, forward)?;
-                sql(b.conn.execute("UPDATE history SET undone = ? WHERE id = ?", params![!forward, id]))?;
+                b.store.persist(&log, forward)?;
+                b.store.mark_undone(id, !forward)?;
                 let at = log
                     .iter()
                     .filter_map(|c| match c {
@@ -665,35 +752,6 @@ impl Book {
                 self.contents.borrow_mut().clear();
             }
         }
-    }
-
-    fn persist(&self, log: &[Change], forward: bool) -> Result<()> {
-        sql((|| {
-            let c = &self.conn;
-            let mut put = c.prepare_cached("INSERT OR REPLACE INTO cells (tab, row, col, input, bg) VALUES (?, ?, ?, ?, ?)")?;
-            let mut del = c.prepare_cached("DELETE FROM cells WHERE tab = ? AND row = ? AND col = ?")?;
-            for change in log {
-                match change {
-                    Change::Cell { tab, row, col, before, after } => match if forward { after } else { before } {
-                        Some(x) => put.execute(params![tab, row, col, x.input, x.bg])?,
-                        None => del.execute(params![tab, row, col])?,
-                    },
-                    Change::Tab { id, before, after } => match if forward { after } else { before } {
-                        Some(m) => c.execute("INSERT OR REPLACE INTO tabs (id, name, pos) VALUES (?, ?, ?)", params![id, m.name, m.pos])?,
-                        None => c.execute("DELETE FROM tabs WHERE id = ?", [id])?,
-                    },
-                    Change::Width { tab, col, before, after } => match if forward { after } else { before } {
-                        Some(w) => c.execute("INSERT OR REPLACE INTO widths (tab, col, width) VALUES (?, ?, ?)", params![tab, col, w])?,
-                        None => c.execute("DELETE FROM widths WHERE tab = ? AND col = ?", params![tab, col])?,
-                    },
-                    Change::Func { key, before, after } => match if forward { after } else { before } {
-                        Some(f) => c.execute("INSERT OR REPLACE INTO funcs (key, name, params, body) VALUES (?, ?, ?, ?)", params![key, f.name, f.params, f.body])?,
-                        None => c.execute("DELETE FROM funcs WHERE key = ?", [key])?,
-                    },
-                };
-            }
-            Ok(())
-        })())
     }
 
     fn record(&mut self, c: Change, log: &mut Vec<Change>) {
@@ -826,14 +884,9 @@ impl Book {
                 if self.tabs.len() == 1 {
                     return Err("The last tab cannot be deleted".into());
                 }
-                for ((row, col), cell) in t.cells {
-                    self.record(Change::Cell { tab, row, col, before: Some(cell), after: None }, log);
-                }
-                for (col, w) in t.widths {
-                    self.record(Change::Width { tab, col, before: Some(w), after: None }, log);
-                }
-                self.record(Change::Tab { id: tab, before: Some(t.meta), after: None }, log);
+                self.remove_tab(t, log);
             }
+            Edit::Replace { copy } => self.replace(copy, log)?,
             Edit::RenameTab { tab, name } => {
                 let old = self.need(tab)?.meta.clone();
                 let name = self.check_name(&name, Some(tab))?;
@@ -1056,10 +1109,7 @@ impl Book {
             return Ok(());
         }
         self.write(|b| {
-            sql(match value {
-                Some(v) => b.conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", [key, v]),
-                None => b.conn.execute("DELETE FROM settings WHERE key = ?", [key]),
-            })?;
+            b.store.set_setting(key, value)?;
             match value {
                 Some(v) => b.settings.insert(key.into(), v.into()),
                 None => b.settings.remove(key),
@@ -1090,34 +1140,15 @@ impl Book {
     }
 
     pub fn log_console(&mut self, source: &str, input: &str, output: &str, ok: bool) -> Result<()> {
-        self.write(|b| {
-            sql((|| {
-                b.conn.execute(
-                    "INSERT INTO console (source, input, output, ok) VALUES (?, ?, ?, ?)",
-                    params![source, input, output, ok],
-                )?;
-                b.conn.execute("DELETE FROM console WHERE id <= (SELECT max(id) FROM console) - ?", [CONSOLE_LIMIT])?;
-                Ok(())
-            })())
-        })
+        self.write(|b| b.store.log_console(source, input, output, ok))
     }
 
     pub fn clear_console(&mut self) -> Result<()> {
-        self.write(|b| sql(b.conn.execute("DELETE FROM console", [])).map(|_| ()))
+        self.write(|b| b.store.clear_console())
     }
 
     pub fn console(&self, last: u32) -> Result<Vec<ConsoleLine>> {
-        let mut lines: Vec<ConsoleLine> = sql(self
-            .conn
-            .prepare_cached("SELECT id, source, input, output, ok FROM console ORDER BY id DESC LIMIT ?")
-            .and_then(|mut s| {
-                s.query_map([last], |r| {
-                    Ok(ConsoleLine { id: r.get(0)?, source: r.get(1)?, input: r.get(2)?, output: r.get(3)?, ok: r.get(4)? })
-                })?
-                .collect()
-            }))?;
-        lines.reverse();
-        Ok(lines)
+        self.store.console(last)
     }
 }
 

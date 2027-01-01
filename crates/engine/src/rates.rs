@@ -1,8 +1,8 @@
 //! Daily exchange rates from open.er-api.com (free, no key). See the README for attribution.
 
 use crate::units::Rates;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+#[cfg(not(target_arch = "wasm32"))]
 const URL: &str = "https://open.er-api.com/v6/latest/USD";
 
 pub struct Fetched {
@@ -12,21 +12,36 @@ pub struct Fetched {
     pub next: u64,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub fn unix_now() -> u64 {
+    use std::time::{SystemTime, UNIX_EPOCH};
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
+#[cfg(target_arch = "wasm32")]
+pub fn unix_now() -> u64 {
+    crate::host::unix_now()
+}
 
+fn fail(e: &dyn std::fmt::Display) -> String {
+    format!("Could not download exchange rates: {e}")
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 pub fn fetch() -> Result<Fetched, String> {
-    let fail = |e: &dyn std::fmt::Display| format!("Could not download exchange rates: {e}");
-    let body: serde_json::Value = ureq::get(URL)
+    let body = ureq::get(URL)
         .config()
-        .timeout_global(Some(Duration::from_secs(10)))
+        .timeout_global(Some(std::time::Duration::from_secs(10)))
         .build()
         .call()
         .map_err(|e| fail(&e))?
         .body_mut()
         .read_json()
         .map_err(|e| fail(&e))?;
+    read(&body)
+}
+
+/// Understands the service's reply.
+pub fn read(body: &serde_json::Value) -> Result<Fetched, String> {
     let rates: Rates = body["rates"]
         .as_object()
         .into_iter()

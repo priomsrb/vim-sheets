@@ -1,9 +1,10 @@
 // The Quick Calc window. Calculation, storage and undo live in the Rust engine; this file draws
-// the grid and console and turns keys and clicks into commands.
+// the grid and console and turns keys and clicks into commands. The web version uses it too, where
+// web/src/host.js answers in place of the desktop app.
 "use strict";
 
-const { invoke } = window.__TAURI__.core;
-const { listen } = window.__TAURI__.event;
+const { invoke, listen, web } = window.quickCalc ?? { ...window.__TAURI__.core, ...window.__TAURI__.event };
+const MAC = !!web && /^Mac/.test(navigator.platform);
 const $ = (id) => document.getElementById(id);
 
 const ROW_H = 24, HEAD_W = 48, HEAD_H = 24, COL_W = 110;
@@ -125,6 +126,9 @@ function drawAi(text = $("ai").dataset.text) {
   $("ai-text").textContent = `AI: ${text}... ${Math.round((Date.now() - aiSince) / 1000)} s`;
 }
 $("ai-stop").onclick = () => { askAi("ai stop"); line.focus(); };
+
+const hide = () => invoke("hide").then((m) => { if (m) say(m); });
+const file = (what) => web[`${what}File`]().then((m) => say(m), (e) => say(String(e), true));
 
 function say(text, bad = false) {
   S.message = text ? { text, bad } : null;
@@ -663,7 +667,9 @@ const MODIFIERS = ["Shift", "Control", "Alt", "Meta", "CapsLock", "AltGraph"];
 
 function gridKeys(e) {
   if (e.isComposing || MODIFIERS.includes(e.key)) return;
-  const k = e.key, ctrl = e.ctrlKey && !e.altKey;
+  const k = e.key, ctrl = (e.ctrlKey || (MAC && e.metaKey && /^[acvxyz]$/i.test(e.key))) && !e.altKey;
+  // Other keys with Command or the Windows key belong to the browser and the system.
+  if (e.metaKey && !ctrl) return;
   const handled = ctrl ? ctrlKey(e, k) : e.altKey && !e.ctrlKey ? false : plainKey(e, k);
   if (handled) e.preventDefault();
   drawStatus();
@@ -683,7 +689,8 @@ function ctrlKey(e, k) {
   switch (low) {
     case "c": copy(sel, !!S.anchor && S.lineMode, e.shiftKey); S.anchor = null; draw(); return true;
     case "x": operate("d", sel, false); return true;
-    case "v": paste(); return true;
+    // A browser page gets the clipboard from the paste event that follows.
+    case "v": if (web) return false; paste(); return true;
     case "z": exec(e.shiftKey ? "redo" : "undo"); return true;
     case "y": exec("redo"); return true;
     case "r": exec(`redo ${n}`); return true;
@@ -762,7 +769,7 @@ function vimKey(k) {
   // The second key of g-, z- and Z- commands.
   if (pending.endsWith("g") || pending === "Z") {
     const op = pending.slice(0, -1);
-    if (pending === "Z") { reset(); if (k === "Z" || k === "Q") invoke("hide"); return true; }
+    if (pending === "Z") { reset(); if (k === "Z" || k === "Q") hide(); return true; }
     if (k === "g") return go(motion("gg", n, given), op);
     reset();
     if (k === "t") stepTab(1);
@@ -868,7 +875,10 @@ document.addEventListener("keydown", (e) => {
   else if (ctrl && e.key === "t") newTab();
   else if (ctrl && (e.key === "PageDown" || (e.key === "Tab" && !e.shiftKey))) { finish(); stepTab(1); }
   else if (ctrl && (e.key === "PageUp" || e.key === "Tab")) { finish(); stepTab(-1); }
-  else if (ctrl && e.key === "w") invoke("hide");
+  else if (ctrl && e.key === "w") hide();
+  // Browsers keep Ctrl+T and Ctrl+Tab for themselves.
+  else if (web && e.altKey && !e.ctrlKey && e.code === "KeyT") newTab();
+  else if (web && (e.key === "F5" || (ctrl && /^[+\-=0]$/.test(e.key)))) done = false;
   // Stop browser shortcuts such as reload and print from reaching the page.
   else if (e.key === "F5" || e.key === "F3" || e.key === "F7" || (ctrl && /^[rpfgjhuso+\-=0]$/i.test(e.key))) done = e.target !== line || !"u".includes(e.key);
   else done = false;
@@ -959,7 +969,7 @@ function fitWidth(col) {
 }
 
 document.addEventListener("contextmenu", (e) => {
-  if (e.target === line || e.target === editor || $("log").contains(e.target)) return;
+  if (e.target === line || e.target === editor || $("log").contains(e.target) || e.target.closest("dialog")) return;
   e.preventDefault();
   if (!grid.contains(e.target)) return;
   const s = selection(), rows = s.r1 - s.r0 + 1, cols = s.c1 - s.c0 + 1;
@@ -1171,9 +1181,10 @@ line.addEventListener("keydown", (e) => {
     if (!text) return grid.focus();
     if (text.startsWith("/")) { S.search = text.slice(1); grid.focus(); return find(1); }
     const command = text.replace(/^:+/, "");
-    if (/^(q|quit|wq|x)!?$/.test(command)) { invoke("hide"); return grid.focus(); }
+    if (/^(q|quit|wq|x)!?$/.test(command)) { hide(); return grid.focus(); }
     if (/^w!?$/.test(command)) return say("Everything is saved automatically");
     if (/^ai(\s|$)/i.test(command)) return askAi(command);
+    if (web && /^(export|import)$/i.test(command)) return file(command.toLowerCase());
     // Commands that move the cursor put you back in the grid to use it.
     exec(command, true).then((r) => { if (r?.select && /^(goto|find)/i.test(command)) grid.focus(); });
   } else if (e.ctrlKey && e.key === "c" && aiTimer && line.selectionStart === line.selectionEnd) {
@@ -1250,10 +1261,21 @@ function showHelp() {
     s.append(h, dl);
     return s;
   };
-  const open = S.config.hotkey === "off" ? [] : [[S.config.hotkey, "open Quick Calc from anywhere"]];
+  const open = (S.config.hotkey ?? "off") === "off" ? [] : [[S.config.hotkey, "open Quick Calc from anywhere"]];
+  const own = { "Ctrl+T": "Alt+T", ":q ZZ": null };
+  const app = HELP[2][1].filter(([k]) => !web || own[k] !== null).map(([k, t]) => [(web && own[k]) || k, web ? t.replace("ask Claude", "ask the AI") : t]);
   const examples = [["5 USD to AUD", "currency"], ["5 kj to cal", "units (cal is food calories)"], ["12 Mar 2027 + 4 days", "dates"], ["=SUM(A1:A5)", "formulas"], ["=JS(\"a * 2\", A1)", "JavaScript"], ["'5+3", "keep as text"], ["help", "in the console: every command"]];
-  two.append(...HELP.map(([t, rows]) => section(t, t === "App" ? [...open, ...rows] : rows)), section("Type in a cell or the console", examples));
+  two.append(...HELP.map(([t, rows]) => section(t, t === "App" ? [...open, ...app] : rows)), section("Type in a cell or the console", examples));
   box.replaceChildren(two);
+  if (web) {
+    const about = el("about", {}), link = document.createElement("a");
+    link.textContent = "Exchange Rate API";
+    link.href = "https://www.exchangerate-api.com";
+    link.target = "_blank";
+    link.rel = "noopener";
+    about.append("Your sheets are kept in this browser only. Clearing its site data deletes them, so save a copy now and then (File). Exchange rates by ", link, ".");
+    box.append(about);
+  }
   $("sheet-help").hidden = false;
   box.focus();
 }
@@ -1267,6 +1289,27 @@ $("sheet-help").onmousedown = (e) => { if (e.target === $("sheet-help")) hideHel
 
 $("new-tab").onclick = () => { newTab(); grid.focus(); };
 $("help").onclick = showHelp;
+if (web) {
+  $("file").hidden = false;
+  $("new-tab").title = "New tab (Alt+T)";
+  $("file").onclick = () => {
+    finish();
+    const b = $("file").getBoundingClientRect(), vim = S.config.vim !== "off";
+    openMenu(b.left, b.bottom + 4, [
+      ["Save a copy", "export", () => file("export")],
+      ["Open a copy", "import", () => file("import")],
+      ["Choose an AI", "ai setup", () => web.setup()],
+      [`Turn vim keys ${vim ? "off" : "on"}`, "", () => exec(`config vim ${vim ? "off" : "on"}`)],
+    ]);
+  };
+  document.addEventListener("paste", (e) => {
+    if (e.target.closest?.("input, dialog")) return;
+    e.preventDefault();
+    web.offer(e.clipboardData);
+    paste();
+  });
+  addEventListener("beforeunload", (e) => { if (editor && editor.value !== (at(editing.r, editing.c)?.input ?? "")) e.preventDefault(); });
+}
 $("toggle-console").onclick = () => toggleConsole();
 $("color").onclick = () => { finish(); const b = $("color").getBoundingClientRect(); openMenu(b.left, b.bottom + 4, ["colors"]); };
 $("formula").onclick = () => { if (!editor) startEdit(); };
@@ -1284,4 +1327,5 @@ pull(null, true).then(async () => {
   const ms = await invoke("ready");
   S.ready = true;
   console.info(`ready in ${ms} ms`);
+  if (web && !S.cells.size && !S.console.length) say(S.config.vim === "off" ? "Type 5 USD to AUD in a cell, or press F1 for help" : "Press i to type in a cell, or F1 for help. No vim? Turn it off under File");
 }).catch((e) => { say(String(e), true); invoke("ready"); });

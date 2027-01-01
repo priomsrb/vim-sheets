@@ -6,12 +6,12 @@
 mod ai;
 mod clipboard;
 
-use qcalc_engine::book::{default_path, CellView, ConsoleLine, Edit, Rect};
+use qcalc_engine::book::{default_path, Edit, Rect};
 use qcalc_engine::command::{self, Reply};
 use qcalc_engine::complete::Suggestion;
-use qcalc_engine::{rates, value::Value, Book};
+use qcalc_engine::screen::{self, Peek, Screen};
+use qcalc_engine::{clip, rates, Book};
 use serde::Serialize;
-use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -25,9 +25,7 @@ const YOU: &str = "you";
 
 struct Inner {
     book: Book,
-    /// What the UI already has for the tab on screen, so that only changes are sent.
-    sent_tab: i64,
-    sent: HashMap<(u32, u32), CellView>,
+    screen: Screen,
     /// Settings as last applied to the window, hotkey and tray.
     applied: Option<[String; 3]>,
     hotkey_error: Option<String>,
@@ -53,23 +51,9 @@ impl App {
 }
 
 #[derive(Serialize)]
-struct TabInfo {
-    id: i64,
-    name: String,
-}
-
-/// Everything the UI needs to catch up with the workbook.
-#[derive(Serialize)]
 struct Sync {
-    tabs: Vec<TabInfo>,
-    tab: i64,
-    full: bool,
-    cells: Vec<CellView>,
-    removed: Vec<(u32, u32)>,
-    widths: BTreeMap<u32, f64>,
-    config: BTreeMap<&'static str, String>,
-    rates_day: Option<String>,
-    console: Vec<ConsoleLine>,
+    #[serde(flatten)]
+    screen: screen::Sync,
     hotkey_error: Option<String>,
 }
 
@@ -79,30 +63,7 @@ type Cmd<T> = Result<T, String>;
 fn sync(app: State<App>, tab: Option<i64>, full: bool) -> Cmd<Sync> {
     let mut guard = app.lock();
     let s = &mut *guard;
-    s.book.refresh()?;
-    let tab = tab.filter(|t| s.book.tab(*t).is_some()).unwrap_or_else(|| s.book.active_tab());
-    let full = full || tab != s.sent_tab;
-    if full {
-        s.sent.clear();
-        s.sent_tab = tab;
-        s.book.set_setting("active_tab", Some(&tab.to_string()))?;
-    }
-    let now: HashMap<_, _> = s.book.view(tab, None).into_iter().map(|c| ((c.row, c.col), c)).collect();
-    let removed = s.sent.keys().filter(|k| !now.contains_key(k)).copied().collect();
-    let cells = now.iter().filter(|(k, c)| s.sent.get(k) != Some(c)).map(|(_, c)| c.clone()).collect();
-    s.sent = now;
-    Ok(Sync {
-        tabs: s.book.tabs.iter().map(|t| TabInfo { id: t.id, name: t.meta.name.clone() }).collect(),
-        tab,
-        full,
-        cells,
-        removed,
-        widths: s.book.tab(tab).map(|t| t.widths.clone()).unwrap_or_default(),
-        config: command::CONFIG.iter().map(|c| (c.0, command::config(&s.book, c.0))).collect(),
-        rates_day: s.book.rates_day(),
-        console: s.book.console(200)?,
-        hotkey_error: s.hotkey_error.clone(),
-    })
+    Ok(Sync { screen: s.screen.sync(&mut s.book, tab, full)?, hotkey_error: s.hotkey_error.clone() })
 }
 
 #[tauri::command(async)]
@@ -127,19 +88,9 @@ fn exec(handle: AppHandle, app: State<App>, tab: i64, line: String, log: bool) -
     Ok(reply)
 }
 
-#[derive(Serialize)]
-struct Peek {
-    text: String,
-    kind: &'static str,
-}
-
-/// The result of an unfinished line, for the live preview.
 #[tauri::command(async)]
 fn peek(app: State<App>, tab: i64, text: String) -> Peek {
-    let s = app.lock();
-    let v = s.book.evaluate(tab, &text);
-    let text = if let Value::Err(e) = &v { e.msg.clone() } else { v.display(s.book.date_format()) };
-    Peek { text, kind: v.kind() }
+    screen::peek(&app.lock().book, tab, &text)
 }
 
 #[tauri::command(async)]
@@ -149,12 +100,12 @@ fn complete(app: State<App>, tab: i64, before: String) -> Vec<Suggestion> {
 
 #[tauri::command(async)]
 fn copy(app: State<App>, tab: i64, rect: Rect, rows: bool, plain: bool) -> Cmd<()> {
-    let data = clipboard::build(&app.lock().book, tab, rect, rows, plain);
+    let data = clip::build(&app.lock().book, tab, rect, rows, plain);
     clipboard::write(data)
 }
 
 #[tauri::command(async)]
-fn read_clipboard() -> Cmd<clipboard::Contents> {
+fn read_clipboard() -> Cmd<clip::Contents> {
     clipboard::read()
 }
 
@@ -321,7 +272,7 @@ fn main() {
             std::process::exit(1);
         }
     };
-    let inner = Inner { book, sent_tab: 0, sent: HashMap::new(), applied: None, hotkey_error: None };
+    let inner = Inner { book, screen: Screen::default(), applied: None, hotkey_error: None };
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|h, _, _| show(h)))
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())

@@ -62,6 +62,21 @@ pub struct Parsed {
     pub local_dates: Vec<(Range<usize>, f64)>,
 }
 
+/// A long sum is a deep tree, and freeing it the usual way could run out of stack.
+impl Drop for Parsed {
+    fn drop(&mut self) {
+        let mut rest = vec![std::mem::replace(&mut self.expr, Expr::Missing)];
+        while let Some(e) = rest.pop() {
+            match e {
+                Expr::Bin(_, a, b) => rest.extend([*a, *b]),
+                Expr::Neg(a) | Expr::Quantity(a, _) | Expr::Convert(a, _) => rest.push(*a),
+                Expr::Call(_, args) => rest.extend(args),
+                _ => {}
+            }
+        }
+    }
+}
+
 pub struct Options<'a> {
     /// No leading `=`: anything doubtful is an error, so that the cell becomes text.
     pub implicit: bool,

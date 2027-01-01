@@ -22,7 +22,16 @@ fn say(s: impl Into<String>) -> Result<Reply> {
     Ok(Reply { ok: true, output: s.into(), ..Reply::default() })
 }
 
-pub const HELP: &str = "\
+#[cfg(not(target_arch = "wasm32"))]
+macro_rules! here {
+    ($desktop:literal, $web:literal) => { $desktop };
+}
+#[cfg(target_arch = "wasm32")]
+macro_rules! here {
+    ($desktop:literal, $web:literal) => { $web };
+}
+
+pub const HELP: &str = concat!("\
 5 USD to AUD            calculate anything, including cells: B5 / 2
 set A1 5 USD to AUD     fill a cell or range (references adjust across a range)
 get A1:C10              show cells
@@ -34,17 +43,19 @@ width B 140             column width, or \"auto\"
 tab [name]              go to a tab; also: tab new, tab rename, tab delete, tab list
 goto A1, find text      move the cursor
 def tax(x) = x * 0.1    make a function in JavaScript; also: undef, functions
-ai color the totals     ask Claude to do something; also: ai stop, ai login
+ai color the totals     ask the AI to do something; also: ai stop, ", here!("ai login", "ai setup"), "
 undo [n], redo [n]      undo anyone's changes, including an agent's
 rates [update]          exchange rate status
-config [key value]      theme, hotkey, tray, vim, console (bottom or right)
-cls                     empty this console";
+config [key value]      ", here!("theme, hotkey, tray, vim, console (bottom or right)", "theme, vim, console (bottom or right)\nexport, import          save a copy of everything as a file, or open one"), "
+cls                     empty this console");
 
 /// Settings that can be changed with `config`: name, allowed values, default.
 pub const CONFIG: &[(&str, &[&str], &str)] = &[
     ("theme", &["system", "light", "dark"], "system"),
     ("vim", &["on", "off"], "on"),
+    #[cfg(not(target_arch = "wasm32"))]
     ("tray", &["on", "off"], "on"),
+    #[cfg(not(target_arch = "wasm32"))]
     ("hotkey", &[], "ctrl+alt+c"),
     ("console", &["bottom", "right"], "bottom"),
 ];
@@ -70,8 +81,8 @@ pub fn target(book: &Book, tab: i64, text: &str) -> Result<(i64, Rect, String)> 
         return Err("Say which cell, for example A1 or A1:C3".into());
     }
     let opt = Options { implicit: false, date_pattern: "", is_function: &|_| false };
-    let parsed = parser::parse(word, 0, &opt).map(|p| p.expr);
-    let Ok(Expr::Ref(r)) = parsed else {
+    let parsed = parser::parse(word, 0, &opt).ok();
+    let Some(Expr::Ref(r)) = parsed.as_ref().map(|p| &p.expr) else {
         return Err(format!("{word} is not a cell or range. Try A1 or A1:C3"));
     };
     let tab = match &r.sheet {
@@ -258,8 +269,9 @@ fn dispatch(book: &mut Book, tab: i64, source: &str, line: &str) -> Result<Reply
         }
         "rates" => {
             if rest == "update" {
-                let r = crate::rates::fetch()?;
-                book.store_rates(&r)?;
+                // In a browser, the page has downloaded them already.
+                #[cfg(not(target_arch = "wasm32"))]
+                book.store_rates(&crate::rates::fetch()?)?;
             }
             say(match book.rates_day() {
                 Some(d) => format!("{} currencies, rates from {d}", book.rates().len()),

@@ -1,0 +1,12 @@
+[package]
+name = "qcalc-web"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+qcalc-engine = { path = "../engine" }
+serde.workspace = true
+serde_json.workspace = true
