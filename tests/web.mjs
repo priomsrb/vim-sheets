@@ -178,7 +178,7 @@ async function tests() {
       if (o.monitor) { const m = new EventTarget(); o.monitor(m); m.dispatchEvent(Object.assign(new Event("downloadprogress"), { loaded: 0.5 })); localStorage.model = "available"; }
       return { destroy() {}, prompt: async (p, x) => { seen.push({ p, system: o.initialPrompts?.[0].content, schema: x.responseConstraint }); return JSON.stringify(window.replies.shift()); } };
     } };` });
-  await js("localStorage.removeItem('claude-key'); localStorage.removeItem('ai-provider')");
+  await js("localStorage.removeItem('quick-calc-claude-key'); localStorage.removeItem('quick-calc-ai')");
   await send("Page.reload"); await sleep(300); await ready();
   await command("ai setup"); await until(() => js("$('ai-get')?.hidden"), false, "offers to download Chrome's model"); is(await js("seen.length"), 0, "but does not do it unasked");
   await js("$('ai-get').click()"); await until(() => js("$('ai-chrome').textContent"), "Ready.", "it is downloaded on a click"); await js("$('ai-setup').close(); grid.focus()");

@@ -22,11 +22,11 @@ async function updateRates() {
 }
 
 function showTheme(theme) {
-  localStorage.setItem("theme", theme);
+  localStorage.setItem("quick-calc-theme", theme);
   if (theme === "system") delete document.documentElement.dataset.theme;
   else document.documentElement.dataset.theme = theme;
 }
-showTheme(localStorage.getItem("theme") ?? "system");
+showTheme(localStorage.getItem("quick-calc-theme") ?? "system");
 
 // ------------------------------------------------------------------ clipboard
 

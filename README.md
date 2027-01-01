@@ -56,7 +56,7 @@ given only Quick Calc's tools, so it cannot open your files or run programs.
 
 ## Web version
 
-**https://priomsrb.github.io/vim-sheets/**
+**https://shafqat.dev/vim-sheets/**
 
 The same calculator runs entirely in a browser, with no server behind it. Every push to `main` builds
 and publishes it with GitHub Pages. `npm run web -- --serve` builds it into `web/dist` and opens it on

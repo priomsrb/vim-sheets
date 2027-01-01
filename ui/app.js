@@ -10,7 +10,8 @@ const $ = (id) => document.getElementById(id);
 const ROW_H = 24, HEAD_W = 48, HEAD_H = 24, COL_W = 110;
 const MAX_ROW = 999999, MAX_COL = 18277;
 const COLORS = ["red", "orange", "yellow", "green", "teal", "blue", "purple", "pink", "gray"];
-const CONSOLE_KEY = "console", HEIGHT_KEY = "console-height", WIDTH_KEY = "console-width";
+// A web address may be shared with other pages, so there the names say whose they are.
+const [CONSOLE_KEY, HEIGHT_KEY, WIDTH_KEY] = ["console", "console-height", "console-width"].map((k) => (web ? `quick-calc-${k}` : k));
 
 const S = {
   tabs: [], tab: null, cells: new Map(), widths: {}, config: { vim: "on" }, console: [], rates: null,

@@ -1,7 +1,7 @@
 // The console's `ai` command, with either the model built into Chrome or the user's own Claude key.
 import { run, look } from "./book.js";
 
-const PROVIDER = "ai-provider", KEY = "claude-key";
+const PROVIDER = "quick-calc-ai", KEY = "quick-calc-claude-key";
 const MODEL = "claude-opus-5-6";
 const TEXT = { expectedInputs: [{ type: "text", languages: ["en"] }], expectedOutputs: [{ type: "text", languages: ["en"] }] };
 
