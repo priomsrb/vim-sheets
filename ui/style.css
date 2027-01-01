@@ -37,7 +37,9 @@ button:focus-visible, #grid:focus-visible { outline: 2px solid var(--accent); ou
 #input { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: pre; color: var(--dim); }
 #preview { color: var(--accent); white-space: nowrap; max-width: 45%; overflow: hidden; text-overflow: ellipsis; }
 
-#grid { flex: 1; position: relative; overflow: auto; min-height: 60px; }
+#split { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+#split.side { flex-direction: row; }
+#grid { flex: 1; position: relative; overflow: auto; min-height: 60px; min-width: 0; }
 #sheet { position: sticky; top: 0; left: 0; overflow: hidden; contain: strict; }
 #body, #cols, #rows { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
 #cols { height: 24px; bottom: auto; background: var(--chrome); border-bottom: 1px solid var(--line2); }
@@ -56,8 +58,10 @@ button:focus-visible, #grid:focus-visible { outline: 2px solid var(--accent); ou
 #cursor { position: absolute; border: 2px solid var(--accent); }
 #editor { position: absolute; z-index: 2; border: 2px solid var(--accent); outline: 0; background: var(--bg); color: var(--text); font: inherit; padding: 0 5px; pointer-events: auto; }
 
-#console { position: relative; display: flex; flex-direction: column; height: 170px; border-top: 1px solid var(--line2); font-family: var(--mono); font-size: 12.5px; }
+#console { position: relative; display: flex; flex-direction: column; flex: none; height: 170px; max-height: calc(100% - 60px); border-top: 1px solid var(--line2); font-family: var(--mono); font-size: 12.5px; }
 #sizer { position: absolute; top: -4px; left: 0; right: 0; height: 7px; cursor: ns-resize; z-index: 3; }
+.side #console { height: auto; max-height: none; width: 360px; max-width: calc(100% - 180px); border-top: 0; border-left: 1px solid var(--line2); }
+.side #sizer { top: 0; bottom: 0; left: -4px; right: auto; width: 7px; height: auto; cursor: ew-resize; }
 #log { flex: 1; overflow-y: auto; padding: 6px 0; user-select: text; }
 .entry { padding: 2px 12px 4px; line-height: 1.45; }
 .entry .who { color: var(--dim); }

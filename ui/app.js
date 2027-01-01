@@ -9,7 +9,7 @@ const $ = (id) => document.getElementById(id);
 const ROW_H = 24, HEAD_W = 48, HEAD_H = 24, COL_W = 110;
 const MAX_ROW = 999999, MAX_COL = 18277;
 const COLORS = ["red", "orange", "yellow", "green", "teal", "blue", "purple", "pink", "gray"];
-const CONSOLE_KEY = "console", HEIGHT_KEY = "console-height";
+const CONSOLE_KEY = "console", HEIGHT_KEY = "console-height", WIDTH_KEY = "console-width";
 
 const S = {
   tabs: [], tab: null, cells: new Map(), widths: {}, config: { vim: "on" }, console: [], rates: null,
@@ -62,6 +62,7 @@ async function pull(tab = S.tab, full = false) {
   S.hotkeyError = d.hotkey_error;
   drawTabs();
   drawConsole(d.console);
+  placeConsole();
   resize();
   if (S.goTo) {
     grid.scrollTop = S.goTo.top;
@@ -863,7 +864,7 @@ document.addEventListener("keydown", (e) => {
   if (!$("sheet-help").hidden) {
     if (e.key === "Escape" || e.key === "F1" || e.key === "q" || e.key === "?") hideHelp(); else done = false;
   } else if (e.key === "F1") showHelp();
-  else if (ctrl && e.code === "Backquote") toggleConsole();
+  else if (ctrl && e.code === "Backquote") { if (e.shiftKey) moveConsole(); else toggleConsole(); }
   else if (ctrl && e.key === "t") newTab();
   else if (ctrl && (e.key === "PageDown" || (e.key === "Tab" && !e.shiftKey))) { finish(); stepTab(1); }
   else if (ctrl && (e.key === "PageUp" || e.key === "Tab")) { finish(); stepTab(-1); }
@@ -1124,14 +1125,37 @@ line.addEventListener("keydown", (e) => {
   e.preventDefault();
 });
 $("prompt").onclick = () => line.focus();
+/** Puts the console below or beside the grid. Each place has its own size. */
+const sideways = () => $("split").classList.contains("side");
+function placeConsole() {
+  const side = S.config.console === "right";
+  if (side === sideways() && panel.dataset.placed) return;
+  panel.dataset.placed = "yes";
+  $("split").classList.toggle("side", side);
+  const size = +localStorage.getItem(side ? WIDTH_KEY : HEIGHT_KEY);
+  panel.style.width = side && size ? `${size}px` : "";
+  panel.style.height = !side && size ? `${size}px` : "";
+  log.scrollTop = log.scrollHeight;
+}
+const moveConsole = () => exec(`config console ${sideways() ? "bottom" : "right"}`).then(() => { if (panel.hidden) toggleConsole(true); });
+$("toggle-console").oncontextmenu = (e) => {
+  e.preventDefault();
+  e.stopPropagation();
+  openMenu(e.clientX, e.clientY, [[sideways() ? "Move console below the grid" : "Move console to the right", "Ctrl+Shift+`", moveConsole]]);
+};
 $("sizer").onmousedown = (e) => {
   e.preventDefault();
-  const y = e.clientY, h = panel.offsetHeight;
-  const on = (m) => { panel.style.height = `${clamp(h + y - m.clientY, 70, innerHeight - 200)}px`; };
+  const side = sideways(), x = e.clientX, y = e.clientY, w = panel.offsetWidth, h = panel.offsetHeight;
+  const on = (m) => {
+    const end = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+    if (side) panel.style.width = `${clamp(w + x - m.clientX, 200, Math.max(200, innerWidth - 180))}px`;
+    else panel.style.height = `${clamp(h + y - m.clientY, 70, Math.max(70, innerHeight - 200))}px`;
+    if (end) log.scrollTop = log.scrollHeight;
+  };
   const off = () => {
     window.removeEventListener("mousemove", on);
     window.removeEventListener("mouseup", off);
-    localStorage.setItem(HEIGHT_KEY, panel.offsetHeight);
+    localStorage.setItem(side ? WIDTH_KEY : HEIGHT_KEY, side ? panel.offsetWidth : panel.offsetHeight);
   };
   window.addEventListener("mousemove", on);
   window.addEventListener("mouseup", off);
@@ -1144,7 +1168,7 @@ document.addEventListener("focusout", drawStatus);
 const HELP = [
   ["Moving", [["h j k l", "left, down, up, right (or arrows)"], ["w b", "next or previous filled cell"], ["0 $", "start or end of the row"], ["gg G 12G", "top, bottom, row 12"], ["{ } Ctrl+arrow", "edge of the data"], ["Ctrl+D Ctrl+U", "half a page down or up"], ["gt gT", "next or previous tab"], ["/ n N", "search, next, previous"]]],
   ["Editing", [["i a Enter", "edit the cell"], ["s cc", "replace the cell"], ["=", "start a formula; click cells to add them"], ["Enter Tab", "save and type in the cell below or to the right"], ["Esc", "save and stop typing"], ["x dd", "cut the cell, cut the row"], ["yy p P", "copy the row, paste below or above"], ["v V", "select cells or rows, then d y c p"], ["o O", "new row below or above"], ["u Ctrl+R .", "undo, redo, repeat"], ["gc", "cell color"], ["< >", "narrower or wider column"]]],
-  ["App", [[":", "go to the console"], ["Esc", "back to the grid"], ["ai ...", "in the console: ask Claude to change the sheet"], ["Ctrl+`", "show or hide the console"], ["Ctrl+T", "new tab (right-click a tab for more)"], ["Ctrl+C Ctrl+V", "copy and paste, also with other apps"], ["Ctrl+Shift+C", "copy numbers without units"], [":q ZZ", "hide the window"]]],
+  ["App", [[":", "go to the console"], ["Esc", "back to the grid"], ["ai ...", "in the console: ask Claude to change the sheet"], ["Ctrl+`", "show or hide the console"], ["Ctrl+Shift+`", "console below or beside the grid"], ["Ctrl+T", "new tab (right-click a tab for more)"], ["Ctrl+C Ctrl+V", "copy and paste, also with other apps"], ["Ctrl+Shift+C", "copy numbers without units"], [":q ZZ", "hide the window"]]],
 ];
 function showHelp() {
   finish();
@@ -1188,7 +1212,6 @@ listen("shown", () => { catchUp(); if (document.activeElement === document.body)
 listen("console", () => focusConsole());
 
 if (localStorage.getItem(CONSOLE_KEY) === "off") panel.hidden = true;
-if (+localStorage.getItem(HEIGHT_KEY)) panel.style.height = `${clamp(+localStorage.getItem(HEIGHT_KEY), 70, 600)}px`;
 pull(null, true).then(async () => {
   grid.focus();
   // Timers still run in a hidden window, while animation frames may not.

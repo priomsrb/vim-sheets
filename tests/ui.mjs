@@ -170,6 +170,26 @@ async function tests() {
   // Results go on the line below
   is(await js("(() => { const e = log.lastChild; return e.querySelector('.out').getBoundingClientRect().top >= e.querySelector('.in').getBoundingClientRect().bottom; })()"), true, "results are on the next line");
 
+  // The console can sit beside the grid
+  const boxes = () => js("[grid, panel].map((e) => { const b = e.getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom].map(Math.round); })");
+  const beside = ([g, p]) => p[0] === g[2] && p[1] === g[1] && p[3] === g[3], below = ([g, p]) => p[1] === g[3] && p[0] === g[0] && p[2] === g[2];
+  const pull = async (dx, dy) => {
+    const [x, y] = await js("(() => { const b = $('sizer').getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2]; })()");
+    await mouse("mousePressed", x, y); await mouse("mouseMoved", x + dx, y + dy); await mouse("mouseReleased", x + dx, y + dy); await settle();
+  };
+  const high = await js("panel.offsetHeight");
+  await command("config console right"); is(beside(await boxes()), true, "console to the right"); await shot("side");
+  const wide = await js("panel.offsetWidth");
+  await pull(-60, 0); is(await js("panel.offsetWidth"), wide + 60, "drag to change its width");
+  await pull(-5000, 0); is(await js("grid.clientWidth > 100"), true, "the grid always keeps some room"); await pull(300, 0);
+  const kept = await js("panel.offsetWidth");
+  const flip = () => js("document.dispatchEvent(new KeyboardEvent('keydown', { code: 'Backquote', key: '~', ctrlKey: true, shiftKey: true }))").then(settle);
+  await flip(); is([below(await boxes()), await js("panel.offsetHeight")], [true, high], "Ctrl+Shift+` moves it back below");
+  await pull(0, -40); is(await js("panel.offsetHeight"), high + 40, "drag to change its height"); await pull(0, 40);
+  await flip(); is([beside(await boxes()), await js("panel.offsetWidth")], [true, kept], "each place remembers its size");
+  await js("toggleConsole(false)"); is(await js("panel.offsetWidth === 0 && Math.abs(grid.getBoundingClientRect().right - document.documentElement.getBoundingClientRect().right) < 0.1"), true, "hiding it gives the grid the full width");
+  await js("toggleConsole(true); grid.focus()"); await command("config console bottom"); is(below(await boxes()), true, "and back to the bottom");
+
   // Asking the AI
   const last = (n = 1) => js(`(({ source, input, output, ok }) => [source, input, output, ok])(S.console.at(-${n}))`);
   const idle = (what) => until(() => js("$('ai').hidden"), true, what, 15000);

@@ -12,12 +12,13 @@
   <button id="new-tab" class="icon" title="New tab (Ctrl+T)" aria-label="New tab">+</button>
   <span class="grow"></span>
   <button id="color" title="Cell color (gc)">Color</button>
-  <button id="toggle-console" title="Show or hide the console (Ctrl+`)">Console</button>
+  <button id="toggle-console" title="Show or hide the console (Ctrl+`). Right-click to move it">Console</button>
   <button id="help" title="Help (F1)">Help</button>
 </header>
 <div id="formula" title="Click to edit this cell">
   <span id="where"></span><span id="input"></span><span id="preview"></span>
 </div>
+<div id="split">
 <main id="grid" tabindex="0" role="grid" aria-label="Cells">
   <div id="space"><div id="sheet">
     <div id="body"></div>
@@ -33,6 +34,7 @@
   <div id="ai" role="status" hidden><span id="ai-text"></span><button id="ai-stop" title="Stop (Ctrl+C in the console)">Stop</button></div>
   <div id="prompt"><span id="sign">&gt;</span><input id="line" spellcheck="false" autocomplete="off" aria-label="Console command" placeholder="Calculate something, ask with ai ..., or type help"><span id="answer"></span></div>
 </section>
+</div>
 <footer id="status"><span id="mode"></span><span id="message"></span><span class="grow"></span><span id="stats"></span><span id="rates"></span><span id="saved">Saved</span></footer>
 <div id="menu" role="menu" hidden></div>
 <div id="sheet-help" hidden><div id="help-box" role="dialog" aria-label="Help" tabindex="-1"></div></div>
