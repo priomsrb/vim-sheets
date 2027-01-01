@@ -187,6 +187,12 @@ async function tests() {
   // Tabs
   await keys("<C-t>"); is(await js("S.tabs.length"), 2, "new tab");
   await enter("=Sheet1!B5*2"); is(await shown("A1"), "4,660.00 AUD", "other tabs");
+  is(await js("[S.console.length, log.children.length]"), [0, 0], "a new tab has an empty console");
+  await command("7 * 6"); is(await js("S.console.map((x) => x.input)"), ["7 * 6"], "which keeps what is typed there");
+  await keys("gT"); is(await js("[S.console.length > 1, S.console.some((x) => x.input === '7 * 6'), log.textContent.includes('7 * 6')]"), [true, false, false], "other tabs do not show it");
+  await keys("gt"); is(await js("log.textContent.includes('7 * 6')"), true, "and it is still there later");
+  await keys("<C-n>"); is(await js("[S.tabs.length, S.console.length]"), [3, 0], "Ctrl+N makes a tab"); await command("tab delete"); await keys("gt");
+  is(await js("[S.tabs.length, S.tab]"), [2, 2], "back in the second tab");
   await command("tab rename Double"); is(await js("S.tabs[1].name"), "Double", "rename tab");
   await keys("gT"); is(await js("S.tab"), 1, "gT");
   await keys("gg0"); await command("def half(x) = x / 2");

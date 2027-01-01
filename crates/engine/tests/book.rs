@@ -148,8 +148,8 @@ fn saved_automatically_and_shared_between_processes() {
     // Either side can undo what the other did.
     b.run("undo 2");
     assert_eq!(b.get("A2"), "");
-    b.book.log_console("you", "1+1", "2", true).unwrap();
-    assert_eq!(b.book.console(10).unwrap().len(), 1);
+    b.book.log_console(1, "you", "1+1", "2", true).unwrap();
+    assert_eq!(b.book.console(1, 10).unwrap().len(), 1);
 }
 
 #[test]
@@ -253,11 +253,11 @@ fn a_browser_keeps_everything_as_entries() {
     for l in ["set A1 5 kg", "set A2 A1*2", "color A2 red", "width B 90", "def half(x) = x/2", "set A3 half(8)", "tab new Two", "set Two!A1 =Sheet1!A2", "undo", "config theme dark"] {
         run(&mut a, l);
     }
-    a.log_console("you", "1+1", "2", true).unwrap();
+    a.log_console(1, "you", "1+1", "2", true).unwrap();
     let mut b = Book::from_entries(save(&mut a), "d/MM/yyyy").unwrap();
     assert!(a.take_changes().is_empty());
     assert_eq!(b.export(), a.export());
-    assert_eq!((b.setting("theme"), b.console(5).unwrap().len()), (Some("dark"), 1));
+    assert_eq!((b.setting("theme"), b.console(1, 5).unwrap().len()), (Some("dark"), 1));
     // Undo and redo carry on where they were.
     run(&mut b, "redo");
     assert_eq!(run(&mut b, "get Two!A1"), "A1  10 kg  <- =Sheet1!A2");
@@ -273,8 +273,66 @@ fn a_browser_keeps_everything_as_entries() {
     let before = save(&mut b);
     assert!(b.edit_all("t", "x", vec![Edit::Set { tab: 1, cells: vec![SetCell { row: 0, col: 0, input: "no".into() }] }, Edit::DeleteTab { tab: 99 }]).is_err());
     assert_eq!(save(&mut b), before);
-    b.clear_console().unwrap();
-    assert!(b.console(5).unwrap().is_empty());
+    b.clear_console(1).unwrap();
+    assert!(b.console(1, 5).unwrap().is_empty());
+}
+
+/// The inputs in a tab's console.
+fn lines(b: &Book, tab: i64) -> Vec<String> {
+    b.console(tab, 1000).unwrap().into_iter().map(|l| l.input).collect()
+}
+
+#[test]
+fn each_tab_has_its_own_console() {
+    let t = book();
+    let file = Book::open(&t.dir.join("t.db")).unwrap();
+    for mut b in [file, Book::from_entries(vec![], "d/MM/yyyy").unwrap()] {
+        let run = |b: &mut Book, tab: i64, l: &str| assert!(qcalc_engine::command::run(b, tab, "t", l).ok, "{l}");
+        run(&mut b, 1, "tab new Two");
+        b.log_console(1, "you", "one", "", true).unwrap();
+        b.log_console(2, "you", "two", "", true).unwrap();
+        assert_eq!((lines(&b, 1), lines(&b, 2)), (vec!["one".into()], vec!["two".into()]));
+        // A busy tab does not push out the lines of another.
+        for i in 0..510 {
+            b.log_console(1, "you", &i.to_string(), "", true).unwrap();
+        }
+        assert_eq!((lines(&b, 1).len(), lines(&b, 1)[0].as_str(), lines(&b, 2)), (500, "10", vec!["two".into()]));
+        run(&mut b, 1, "cls");
+        assert_eq!((lines(&b, 1).len(), lines(&b, 2)), (0, vec!["two".into()]));
+        // A new tab starts empty, and undo brings a deleted one back with its console.
+        run(&mut b, 2, "tab delete");
+        b.log_console(2, "you", "tab delete", "", true).unwrap();
+        assert_eq!(lines(&b, 1), ["tab delete"]);
+        run(&mut b, 1, "tab new Three");
+        let three = b.tab_named("Three").unwrap().id;
+        assert!(lines(&b, three).is_empty());
+        run(&mut b, 1, "undo 2");
+        assert_eq!(lines(&b, b.tab_named("Two").unwrap().id), ["two"]);
+        // Numbers are not used again after clearing.
+        let last = b.console(1, 1).unwrap()[0].id;
+        run(&mut b, 1, "cls");
+        run(&mut b, 2, "cls");
+        b.log_console(2, "you", "x", "", true).unwrap();
+        assert!(b.console(2, 1).unwrap()[0].id > last);
+    }
+}
+
+#[test]
+fn an_older_console_goes_to_the_tab_shown_last() {
+    let mut t = book();
+    t.run("tab new Two");
+    t.book.set_setting("active_tab", Some("2")).unwrap();
+    let path = t.dir.join("t.db");
+    let c = rusqlite::Connection::open(&path).unwrap();
+    c.execute_batch("ALTER TABLE console DROP COLUMN tab; INSERT INTO console (source, input, output, ok) VALUES ('you', 'old', '', 1);").unwrap();
+    for _ in 0..2 {
+        let b = Book::open(&path).unwrap();
+        assert_eq!((lines(&b, 1).len(), lines(&b, 2)), (0, vec!["old".into()]));
+    }
+    let entries = [("t/1", r#"{"name":"A","pos":1.0}"#), ("t/2", r#"{"name":"B","pos":2.0}"#), ("s/active_tab", "2"), ("l/000000000001", r#"{"id":1,"source":"you","input":"old","output":"","ok":true}"#)];
+    let mut b = Book::from_entries(entries.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(), "d/MM/yyyy").unwrap();
+    assert_eq!((lines(&b, 1).len(), lines(&b, 2)), (0, vec!["old".into()]));
+    assert_eq!(b.take_changes().len(), 1);
 }
 
 #[test]

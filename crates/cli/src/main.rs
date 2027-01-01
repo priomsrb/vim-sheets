@@ -38,7 +38,7 @@ fn run(book: &mut Book, tab: i64, source: &str, line: &str) -> command::Reply {
         }
     }
     if !command::is_read_only(line) && !line.trim().eq_ignore_ascii_case("cls") {
-        let _ = book.log_console(source, line, &reply.output, reply.ok);
+        let _ = book.log_console(tab, source, line, &reply.output, reply.ok);
     }
     reply
 }
@@ -124,7 +124,7 @@ fn real_main(args: &[String], json: bool, named: Option<&str>, tab_name: Option<
             let n: usize = cells.iter().map(Vec::len).sum();
             book.edit(source, &line, Edit::Paste { tab: t, row: rect.r0, col: rect.c0, cells, origin: None, insert: false, cover: None })?;
             let msg = format!("{n} cells");
-            let _ = book.log_console(source, &line, &msg, true);
+            let _ = book.log_console(tab, source, &line, &msg, true);
             say(&msg);
             Ok(true)
         }
@@ -136,7 +136,7 @@ fn real_main(args: &[String], json: bool, named: Option<&str>, tab_name: Option<
                 say(&format!("Saved a copy in {file}"));
             } else {
                 book.import(source, &std::fs::read_to_string(file).map_err(fail)?)?;
-                let _ = book.log_console(source, &line, "Replaced everything with this file. To go back: undo", true);
+                let _ = book.log_console(tab, source, &line, "Replaced everything with this file. To go back: undo", true);
                 say("Replaced everything with this file. To go back: qcalc undo");
             }
             Ok(true)

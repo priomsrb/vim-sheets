@@ -18,6 +18,8 @@ const SIGN_IN: &str = "Claude is not signed in. Type: ai login";
 /// A request that Claude is working on.
 pub struct Run {
     id: String,
+    /// Where it was asked, whose console gets the answer.
+    tab: i64,
     child: Child,
 }
 
@@ -31,8 +33,8 @@ fn status(handle: &AppHandle, text: Option<&str>) {
     let _ = handle.emit("ai", Status { text: text.map(Into::into) });
 }
 
-fn log(handle: &AppHandle, input: &str, output: &str, ok: bool) {
-    let _ = handle.state::<App>().lock().book.log_console(AI, input, output, ok);
+fn log(handle: &AppHandle, tab: i64, input: &str, output: &str, ok: bool) {
+    let _ = handle.state::<App>().lock().book.log_console(tab, AI, input, output, ok);
     let _ = handle.emit("changed", ());
 }
 
@@ -45,16 +47,16 @@ pub fn ai(handle: AppHandle, tab: i64, rect: Rect, line: String) -> Result<(), S
     }
     // The history is collected first, so that it does not include this request.
     let prompt = agent::prompt(&handle.state::<App>().lock().book, tab, rect, request);
-    handle.state::<App>().lock().book.log_console(YOU, &line, "", true)?;
+    handle.state::<App>().lock().book.log_console(tab, YOU, &line, "", true)?;
     let result = match request.to_lowercase().as_str() {
         "" => Err("Say what to do, for example: ai make the first 5 rows alternate colors".into()),
         "login" => login(),
         _ => start(&handle, tab, prompt).map(|_| None),
     };
     match result {
-        Ok(Some(message)) => log(&handle, message, "", true),
+        Ok(Some(message)) => log(&handle, tab, message, "", true),
         Ok(None) => {}
-        Err(e) => log(&handle, "", &e, false),
+        Err(e) => log(&handle, tab, "", &e, false),
     }
     Ok(())
 }
@@ -65,7 +67,7 @@ pub fn stop(handle: &AppHandle) -> bool {
     let _ = run.child.kill();
     let _ = run.child.wait();
     status(handle, None);
-    log(handle, "Stopped. To take back what was already changed: undo", "", true);
+    log(handle, run.tab, "Stopped. To take back what was already changed: undo", "", true);
     true
 }
 
@@ -138,7 +140,7 @@ fn start(handle: &AppHandle, tab: i64, prompt: String) -> Result<(), String> {
     }
     let mut child = c.spawn().map_err(|e| format!("Could not start Claude Code: {e}"))?;
     let (stdin, stdout, stderr) = (child.stdin.take(), child.stdout.take(), child.stderr.take());
-    *running = Some(Run { id: id.clone(), child });
+    *running = Some(Run { id: id.clone(), tab, child });
     drop(running);
     status(handle, Some("Thinking"));
 
@@ -172,11 +174,11 @@ fn start(handle: &AppHandle, tab: i64, prompt: String) -> Result<(), String> {
         let _ = run.child.wait();
         status(&handle, None);
         match answer {
-            Some(Ok(text)) => log(&handle, &text, "", true),
-            Some(Err(e)) => log(&handle, "", &e, false),
+            Some(Ok(text)) => log(&handle, tab, &text, "", true),
+            Some(Err(e)) => log(&handle, tab, "", &e, false),
             None => {
                 let e = errors.join().unwrap_or_default();
-                log(&handle, "", &format!("Claude Code stopped without an answer. {e}"), false);
+                log(&handle, tab, "", &format!("Claude Code stopped without an answer. {e}"), false);
             }
         }
     });

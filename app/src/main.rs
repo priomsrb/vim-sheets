@@ -82,7 +82,7 @@ fn exec(handle: AppHandle, app: State<App>, tab: i64, line: String, log: bool) -
         }
     }
     if log && !line.trim().eq_ignore_ascii_case("cls") {
-        app.lock().book.log_console(YOU, &line, &reply.output, reply.ok)?;
+        app.lock().book.log_console(tab, YOU, &line, &reply.output, reply.ok)?;
     }
     apply_config(&handle);
     Ok(reply)

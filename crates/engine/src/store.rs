@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const HISTORY_LIMIT: i64 = 1000;
+/// How many console lines each tab keeps.
 pub const CONSOLE_LIMIT: i64 = 500;
 
 pub struct Saved {
@@ -43,9 +44,12 @@ pub trait Store: Send {
     fn next_history(&mut self, forward: bool) -> Result<Option<Past>>;
     fn mark_undone(&mut self, id: i64, undone: bool) -> Result<()>;
 
-    fn log_console(&mut self, source: &str, input: &str, output: &str, ok: bool) -> Result<()>;
-    fn clear_console(&mut self) -> Result<()>;
-    fn console(&self, last: u32) -> Result<Vec<ConsoleLine>>;
+    fn log_console(&mut self, tab: i64, source: &str, input: &str, output: &str, ok: bool) -> Result<()>;
+    fn clear_console(&mut self, tab: i64) -> Result<()>;
+    fn console(&self, tab: i64, last: u32) -> Result<Vec<ConsoleLine>>;
+    /// The highest tab number with console lines, or 0. Lines of a deleted tab stay, because undo
+    /// may bring it back.
+    fn last_console_tab(&self) -> Result<i64>;
 
     /// What to save, for a store that someone else keeps.
     fn take_changes(&mut self) -> Vec<(String, Option<String>)> {
@@ -83,9 +87,31 @@ impl Memory {
         let mut m = Memory { entries: entries.into_iter().collect(), ..Memory::default() };
         if m.kind("t").next().is_none() {
             m.put("t/1".into(), Some(r#"{"name":"Sheet1","pos":1.0}"#.into()));
-            m.journal.clear();
         }
+        m.adopt_lines();
+        m.journal.clear();
         m
+    }
+
+    /// Gives console lines from before each tab had its own to the tab shown last.
+    fn adopt_lines(&mut self) {
+        let old: Vec<(String, ConsoleLine)> = self
+            .lines()
+            .filter_map(|(k, l)| l.filter(|l| l.tab == 0).map(|l| (format!("l/{k}"), l)))
+            .collect();
+        if old.is_empty() {
+            return;
+        }
+        let shown = self.entries.get("s/active_tab").filter(|t| self.entries.contains_key(&format!("t/{t}")));
+        let Some(tab) = shown.map(String::as_str).or(self.kind("t").next().map(|(k, _)| k)).and_then(|t| t.parse().ok()) else { return };
+        for (k, l) in old {
+            self.put(k, json(&ConsoleLine { tab, ..l }).ok());
+        }
+    }
+
+    /// Console lines of every tab, with the rest of their key. None is an empty marker.
+    fn lines(&self) -> impl DoubleEndedIterator<Item = (&str, Option<ConsoleLine>)> {
+        self.kind("l").map(|(k, v)| (k, parse(v).ok()))
     }
 
     fn put(&mut self, key: String, value: Option<String>) {
@@ -103,9 +129,13 @@ impl Memory {
         self.entries.range(format!("{kind}/")..format!("{kind}0")).map(|(k, v)| (&k[kind.len() + 1..], v.as_str()))
     }
 
+    fn next_id(&self, kind: &str) -> i64 {
+        self.kind(kind).next_back().and_then(|(k, _)| k.parse::<i64>().ok()).unwrap_or(0) + 1
+    }
+
     /// Adds a numbered entry and drops those past the limit.
     fn append(&mut self, kind: &str, limit: i64, value: impl FnOnce(i64) -> Result<String>) -> Result<()> {
-        let id = self.kind(kind).next_back().and_then(|(k, _)| k.parse::<i64>().ok()).unwrap_or(0) + 1;
+        let id = self.next_id(kind);
         let old: Vec<String> = self
             .kind(kind)
             .take_while(|(k, _)| k.parse::<i64>().is_ok_and(|k| k <= id - limit))
@@ -213,28 +243,42 @@ impl Store for Memory {
         Ok(())
     }
 
-    fn log_console(&mut self, source: &str, input: &str, output: &str, ok: bool) -> Result<()> {
-        self.append("l", CONSOLE_LIMIT, |id| {
-            json(&ConsoleLine { id, source: source.into(), input: input.into(), output: output.into(), ok })
-        })
-    }
-
-    fn clear_console(&mut self) -> Result<()> {
-        // The last one stays as an empty marker, so that numbers are never used twice.
-        let keys: Vec<String> = self.kind("l").map(|(k, _)| format!("l/{k}")).collect();
-        if let Some((last, rest)) = keys.split_last() {
-            for k in rest {
-                self.put(k.clone(), None);
-            }
-            self.put(last.clone(), Some(String::new()));
+    fn log_console(&mut self, tab: i64, source: &str, input: &str, output: &str, ok: bool) -> Result<()> {
+        let id = self.next_id("l");
+        let line = ConsoleLine { id, tab, source: source.into(), input: input.into(), output: output.into(), ok };
+        self.put(numbered("l", id), Some(json(&line)?));
+        let old: Vec<String> = self
+            .lines()
+            .rev()
+            .filter(|(_, l)| l.as_ref().is_some_and(|l| l.tab == tab))
+            .skip(CONSOLE_LIMIT as usize)
+            .map(|(k, _)| format!("l/{k}"))
+            .collect();
+        for k in old {
+            self.put(k, None);
         }
         Ok(())
     }
 
-    fn console(&self, last: u32) -> Result<Vec<ConsoleLine>> {
-        let mut lines = self.kind("l").rev().filter(|(_, v)| !v.is_empty()).take(last as usize).map(|(_, v)| parse(v)).collect::<Result<Vec<_>>>()?;
+    fn clear_console(&mut self, tab: i64) -> Result<()> {
+        let last = self.next_id("l") - 1;
+        let gone: Vec<String> = self.lines().filter(|(_, l)| l.as_ref().is_none_or(|l| l.tab == tab)).map(|(k, _)| format!("l/{k}")).collect();
+        for k in gone {
+            // The last one stays as an empty marker, so that numbers are never used twice.
+            let marker = (k == numbered("l", last)).then(String::new);
+            self.put(k, marker);
+        }
+        Ok(())
+    }
+
+    fn console(&self, tab: i64, last: u32) -> Result<Vec<ConsoleLine>> {
+        let mut lines: Vec<_> = self.lines().rev().filter_map(|(_, l)| l).filter(|l| l.tab == tab).take(last as usize).collect();
         lines.reverse();
         Ok(lines)
+    }
+
+    fn last_console_tab(&self) -> Result<i64> {
+        Ok(self.lines().filter_map(|(_, l)| l).map(|l| l.tab).max().unwrap_or(0))
     }
 
     fn take_changes(&mut self) -> Vec<(String, Option<String>)> {

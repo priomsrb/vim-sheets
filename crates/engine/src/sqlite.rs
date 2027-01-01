@@ -35,13 +35,30 @@ impl Sqlite {
              CREATE TABLE IF NOT EXISTS history (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER DEFAULT (unixepoch()),
                  source TEXT, label TEXT, changes TEXT, undone INTEGER DEFAULT 0, grp TEXT);
              CREATE TABLE IF NOT EXISTS console (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER DEFAULT (unixepoch()),
-                 source TEXT, input TEXT, output TEXT, ok INTEGER);
+                 source TEXT, input TEXT, output TEXT, ok INTEGER, tab INTEGER);
              INSERT INTO tabs SELECT 1, 'Sheet1', 1.0 WHERE NOT EXISTS (SELECT 1 FROM tabs);",
         ))?;
         // Files from before groups existed. Another process may add the column at the same moment.
         if conn.prepare("SELECT grp FROM history").is_err() {
             let added = conn.execute_batch("ALTER TABLE history ADD COLUMN grp TEXT");
             if conn.prepare("SELECT grp FROM history").is_err() {
+                sql(added)?;
+            }
+        }
+        // Files from before each tab had its own console: the lines go to the tab shown last.
+        if conn.prepare("SELECT tab FROM console").is_err() {
+            let added = conn.execute_batch(
+                "BEGIN IMMEDIATE;
+                 ALTER TABLE console ADD COLUMN tab INTEGER;
+                 UPDATE console SET tab = coalesce(
+                     (SELECT id FROM tabs WHERE id = (SELECT CAST(value AS INTEGER) FROM settings WHERE key = 'active_tab')),
+                     (SELECT id FROM tabs ORDER BY pos LIMIT 1));
+                 COMMIT;",
+            );
+            if added.is_err() {
+                let _ = conn.execute_batch("ROLLBACK");
+            }
+            if conn.prepare("SELECT tab FROM console").is_err() {
                 sql(added)?;
             }
         }
@@ -165,29 +182,36 @@ impl Store for Sqlite {
         sql(self.conn.execute("UPDATE history SET undone = ? WHERE id = ?", params![undone, id])).map(|_| ())
     }
 
-    fn log_console(&mut self, source: &str, input: &str, output: &str, ok: bool) -> Result<()> {
+    fn log_console(&mut self, tab: i64, source: &str, input: &str, output: &str, ok: bool) -> Result<()> {
         sql((|| {
-            self.conn.execute("INSERT INTO console (source, input, output, ok) VALUES (?, ?, ?, ?)", params![source, input, output, ok])?;
-            self.conn.execute("DELETE FROM console WHERE id <= (SELECT max(id) FROM console) - ?", [CONSOLE_LIMIT])?;
+            self.conn.execute("INSERT INTO console (tab, source, input, output, ok) VALUES (?, ?, ?, ?, ?)", params![tab, source, input, output, ok])?;
+            self.conn.execute(
+                "DELETE FROM console WHERE tab = ?1 AND id <= (SELECT id FROM console WHERE tab = ?1 ORDER BY id DESC LIMIT 1 OFFSET ?2)",
+                [tab, CONSOLE_LIMIT],
+            )?;
             Ok(())
         })())
     }
 
-    fn clear_console(&mut self) -> Result<()> {
-        sql(self.conn.execute("DELETE FROM console", [])).map(|_| ())
+    fn clear_console(&mut self, tab: i64) -> Result<()> {
+        sql(self.conn.execute("DELETE FROM console WHERE tab = ?", [tab])).map(|_| ())
     }
 
-    fn console(&self, last: u32) -> Result<Vec<ConsoleLine>> {
+    fn console(&self, tab: i64, last: u32) -> Result<Vec<ConsoleLine>> {
         let mut lines: Vec<ConsoleLine> = sql(self
             .conn
-            .prepare_cached("SELECT id, source, input, output, ok FROM console ORDER BY id DESC LIMIT ?")
+            .prepare_cached("SELECT id, source, input, output, ok FROM console WHERE tab = ? ORDER BY id DESC LIMIT ?")
             .and_then(|mut s| {
-                s.query_map([last], |r| {
-                    Ok(ConsoleLine { id: r.get(0)?, source: r.get(1)?, input: r.get(2)?, output: r.get(3)?, ok: r.get(4)? })
+                s.query_map([tab, i64::from(last)], |r| {
+                    Ok(ConsoleLine { id: r.get(0)?, tab, source: r.get(1)?, input: r.get(2)?, output: r.get(3)?, ok: r.get(4)? })
                 })?
                 .collect()
             }))?;
         lines.reverse();
         Ok(lines)
+    }
+
+    fn last_console_tab(&self) -> Result<i64> {
+        sql(self.conn.query_row("SELECT coalesce(max(tab), 0) FROM console", [], |r| r.get(0)))
     }
 }

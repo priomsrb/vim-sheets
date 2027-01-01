@@ -47,7 +47,7 @@ ai color the totals     ask the AI to do something; also: ai stop, ", here!("ai 
 undo [n], redo [n]      undo anyone's changes, including an agent's
 rates [update]          exchange rate status
 config [key value]      ", here!("theme, hotkey, tray, vim, console (right or bottom)", "theme, vim, console (right or bottom)\nexport, import          save a copy of everything as a file, or open one"), "
-cls                     empty this console");
+cls                     empty this tab's console");
 
 /// Settings that can be changed with `config`: name, allowed values, default.
 pub const CONFIG: &[(&str, &[&str], &str)] = &[
@@ -295,7 +295,7 @@ fn dispatch(book: &mut Book, tab: i64, source: &str, line: &str) -> Result<Reply
             say(format!("{key} {}", config(book, key)))
         }
         "cls" => {
-            book.clear_console()?;
+            book.clear_console(tab)?;
             say("")
         }
         _ => {

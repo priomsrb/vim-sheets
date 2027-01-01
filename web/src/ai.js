@@ -28,7 +28,7 @@ export async function provider() {
 }
 
 let working = null;
-const log = (source, input, output, ok = true) => run({ cmd: "log", source, input, output, ok });
+const logTo = (tab) => (source, input, output, ok = true) => run({ cmd: "log", tab, source, input, output, ok });
 
 /** Starts a request and returns at once. Progress and the answer arrive through `emit`. */
 export async function ask({ tab, rect, line }, emit, setup) {
@@ -38,6 +38,7 @@ export async function ask({ tab, rect, line }, emit, setup) {
     working.abort();
     return;
   }
+  const log = logTo(tab);
   // Collected first, so that the history it sees does not include this request.
   const task = await look({ cmd: "ask", tab, rect, request });
   await log("you", line, "");

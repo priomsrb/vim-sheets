@@ -50,9 +50,9 @@ fn calculations() {
 fn history_comes_last_without_repeats() {
     let mut b = book();
     for line in ["ai color the totals", "set A1 5", "ai color the totals", "ai undo that"] {
-        b.book.log_console("you", line, "", true).unwrap();
+        b.book.log_console(1, "you", line, "", true).unwrap();
     }
-    b.book.log_console("ai", "ai color it", "", true).unwrap();
+    b.book.log_console(1, "ai", "ai color it", "", true).unwrap();
     assert_eq!(texts(&b, "ai "), ["ai undo that", "ai color the totals"]);
     assert_eq!(texts(&b, "se"), ["set ", "SEARCH(", "set A1 5"]);
 }

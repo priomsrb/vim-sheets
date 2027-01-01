@@ -21,6 +21,8 @@ label; write `=Q1` to use the cell.
 - **Open from anywhere:** Ctrl+Alt+C. Closing the window keeps the app in the tray. Right-click the
   tray icon to quit, or to start it with Windows.
 - **Help:** F1 lists the keys. `help` in the console lists the commands.
+- **Tabs:** Ctrl+N makes a new one. Each tab has its own console, which shows what was typed there and
+  what agents did there.
 - **Suggestions** appear as you type in the console. Tab takes the first one; the arrow keys choose
   another. Enter runs the line.
 - **Settings**, in the console: `config theme dark`, `config hotkey ctrl+alt+k` (or `off`),
@@ -70,8 +72,8 @@ this computer. It needs the WebAssembly target once: `rustup target add wasm32-u
   same file. Opening one replaces everything, and undo brings it back.
 - **`ai`** uses either the model built into desktop Chrome, which is free and runs on the computer, or
   Claude with the visitor's own API key, which is kept in their browser. `ai setup` shows the choices.
-- **Different from the app:** no tray icon, hotkey, `qcalc` or agents. Browsers keep Ctrl+T for
-  themselves, so Alt+T makes a tab.
+- **Different from the app:** no tray icon, hotkey, `qcalc` or agents. Browsers keep Ctrl+N and
+  Ctrl+T for themselves, so Alt+T makes a tab.
 
 ## Agents and scripts
 

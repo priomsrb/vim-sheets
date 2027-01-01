@@ -76,7 +76,7 @@ async function exportFile() {
 }
 
 /** Lets the user pick a file. Nothing happens when they cancel. */
-function importFile() {
+function importFile(tab) {
   const input = document.createElement("input");
   input.type = "file";
   input.accept = ".json,application/json";
@@ -86,7 +86,7 @@ function importFile() {
       try {
         const file = input.files[0];
         await run({ cmd: "import", text: await file.text() });
-        await run({ cmd: "log", source: "you", input: `import ${file.name}`, output: "Replaced everything with this file. To go back: undo", ok: true });
+        await run({ cmd: "log", tab, source: "you", input: `import ${file.name}`, output: "Replaced everything with this file. To go back: undo", ok: true });
         emit("changed");
         ok(`Opened ${file.name}. To go back: undo`);
       } catch (e) { no(e); }
@@ -121,7 +121,7 @@ const calls = {
       if (typeof e !== "string") throw e;
       reply = { ok: false, output: e, tab: null, select: null };
     }
-    if (log && !/^\s*cls\s*$/i.test(line)) await run({ cmd: "log", source: "you", input: line, output: reply.output, ok: reply.ok });
+    if (log && !/^\s*cls\s*$/i.test(line)) await run({ cmd: "log", tab, source: "you", input: line, output: reply.output, ok: reply.ok });
     return reply;
   },
   ai: (x) => ask(x, emit, setup),

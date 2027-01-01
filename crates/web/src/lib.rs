@@ -26,7 +26,7 @@ enum Request {
     Complete { tab: i64, before: String },
     Copy { tab: i64, rect: Rect, rows: bool, plain: bool },
     Contents { html: String, text: String },
-    Log { source: String, input: String, output: String, ok: bool },
+    Log { tab: i64, source: String, input: String, output: String, ok: bool },
     Rates { body: Value },
     RatesDue,
     Export,
@@ -62,7 +62,7 @@ fn answer(state: &mut State, request: Request) -> Result<Value, String> {
         Request::Complete { tab, before } => json!(complete::complete(book, tab, &before)),
         Request::Copy { tab, rect, rows, plain } => json!(clip::build(book, tab, rect, rows, plain)),
         Request::Contents { html, text } => json!(clip::contents(html, text)),
-        Request::Log { source, input, output, ok } => json!(book.log_console(&source, &input, &output, ok)?),
+        Request::Log { tab, source, input, output, ok } => json!(book.log_console(tab, &source, &input, &output, ok)?),
         Request::Rates { body } => json!(book.store_rates(&rates::read(&body)?)?),
         Request::RatesDue => json!(book.rates_due()),
         Request::Export => json!(book.export()),
@@ -78,7 +78,7 @@ fn answer(state: &mut State, request: Request) -> Result<Value, String> {
             let result = agent::call(book, AI, Some(tab), &name, &input, &mut |b, t, l| {
                 let reply = command::run(b, t, AI, l);
                 if !command::is_read_only(l) && !l.eq_ignore_ascii_case("cls") {
-                    let _ = b.log_console(AI, l, &reply.output, reply.ok);
+                    let _ = b.log_console(t, AI, l, &reply.output, reply.ok);
                 }
                 reply
             });

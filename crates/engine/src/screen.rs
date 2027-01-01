@@ -55,7 +55,7 @@ impl Screen {
             widths: book.tab(tab).map(|t| t.widths.clone()).unwrap_or_default(),
             config: command::CONFIG.iter().map(|c| (c.0, command::config(book, c.0))).collect(),
             rates_day: book.rates_day(),
-            console: book.console(200)?,
+            console: book.console(tab, 200)?,
         })
     }
 }

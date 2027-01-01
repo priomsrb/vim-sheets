@@ -180,6 +180,9 @@ pub struct CellView {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ConsoleLine {
     pub id: i64,
+    /// The tab whose console it is in. Browsers have saved lines from before there was one.
+    #[serde(default)]
+    pub tab: i64,
     pub source: String,
     pub input: String,
     pub output: String,
@@ -344,7 +347,7 @@ impl Book {
             self.apply(Edit::Define { name: f.name, params: f.params, body: f.body }, log)?;
         }
         // Undo keeps the old tabs' numbers, so the new ones need others.
-        let first = log.iter().filter_map(|c| if let Change::Tab { id, .. } = c { Some(*id) } else { None }).max().unwrap_or(0) + 1;
+        let first = log.iter().filter_map(|c| if let Change::Tab { id, .. } = c { Some(*id) } else { None }).max().unwrap_or(0).max(self.store.last_console_tab()?) + 1;
         let place = |name: &str| -> Option<(u32, u32)> {
             let at = name.find(|c: char| c.is_ascii_digit())?;
             Some((name[at..].parse::<u32>().ok()?.checked_sub(1)?, parser::col_number(&name[..at])?))
@@ -875,7 +878,8 @@ impl Book {
                     Some(n) => self.check_name(&n, None)?,
                     None => (1..).map(|i| format!("Sheet{i}")).find(|n| self.tab_named(n).is_none()).unwrap(),
                 };
-                let id = self.tabs.iter().map(|t| t.id).max().unwrap_or(0) + 1;
+                // A deleted tab's console stays for undo, so its number is not used again.
+                let id = self.tabs.iter().map(|t| t.id).max().unwrap_or(0).max(self.store.last_console_tab()?) + 1;
                 let pos = self.tabs.iter().map(|t| t.meta.pos).fold(0.0, f64::max) + 1.0;
                 self.record(Change::Tab { id, before: None, after: Some(TabMeta { name, pos }) }, log);
             }
@@ -1139,16 +1143,20 @@ impl Book {
         self.rates.is_empty() || crate::rates::unix_now() >= next
     }
 
-    pub fn log_console(&mut self, source: &str, input: &str, output: &str, ok: bool) -> Result<()> {
-        self.write(|b| b.store.log_console(source, input, output, ok))
+    /// Adds a line to a tab's console, or to that of the tab on show when the tab is gone.
+    pub fn log_console(&mut self, tab: i64, source: &str, input: &str, output: &str, ok: bool) -> Result<()> {
+        self.write(|b| {
+            let tab = if b.tab(tab).is_some() { tab } else { b.active_tab() };
+            b.store.log_console(tab, source, input, output, ok)
+        })
     }
 
-    pub fn clear_console(&mut self) -> Result<()> {
-        self.write(|b| b.store.clear_console())
+    pub fn clear_console(&mut self, tab: i64) -> Result<()> {
+        self.write(|b| b.store.clear_console(tab))
     }
 
-    pub fn console(&self, last: u32) -> Result<Vec<ConsoleLine>> {
-        self.store.console(last)
+    pub fn console(&self, tab: i64, last: u32) -> Result<Vec<ConsoleLine>> {
+        self.store.console(tab, last)
     }
 }
 

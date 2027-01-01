@@ -46,7 +46,7 @@ const COMMANDS: &[(&str, &str)] = &[
     ("rates ", "[update]"),
     ("config ", "[key value]"),
     ("help", "[function]"),
-    ("cls", "empty this console"),
+    ("cls", "empty this tab's console"),
 ];
 
 struct List {
@@ -93,18 +93,18 @@ pub fn complete(book: &Book, tab: i64, before: &str) -> Vec<Suggestion> {
         }
         Some((verb, rest)) => arguments(book, tab, &verb.to_lowercase(), rest),
     };
-    let past = history(book, line);
+    let past = history(book, tab, line);
     out.truncate(MOST - past.len());
     out.extend(past.into_iter().filter(|p| !out.iter().any(|o| o.text == p.text)).collect::<Vec<_>>());
     out
 }
 
-fn history(book: &Book, line: &str) -> Vec<Suggestion> {
+fn history(book: &Book, tab: i64, line: &str) -> Vec<Suggestion> {
     let mut l = List::new(line);
     if line.trim().chars().count() < 2 {
         return vec![];
     }
-    for c in book.console(200).unwrap_or_default().iter().rev().filter(|c| c.source == "you") {
+    for c in book.console(tab, 200).unwrap_or_default().iter().rev().filter(|c| c.source == "you") {
         if l.items.len() == MOST_HISTORY {
             break;
         }

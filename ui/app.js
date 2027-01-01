@@ -53,6 +53,7 @@ async function pull(tab = S.tab, full = false) {
     S.tab = d.tab;
     S.cur = p ? p.cur : { r: 0, c: 0 };
     S.anchor = null;
+    recall = -1; // each tab has its own console
     S.goTo = p ? { top: p.top, left: p.left } : { top: 0, left: 0 };
   }
   if (d.full) S.cells.clear();
@@ -93,10 +94,10 @@ const edit = (label, ...edits) => task(async () => {
   await pull();
 });
 
-/** Runs a console command. `log` shows it in the console. */
+/** Runs a console command. `log` shows it in this tab's console, and below when it leads to another tab. */
 const exec = (line, log = false) => task(async () => {
   const r = await invoke("exec", { tab: S.tab, line, log });
-  if (!log) say(r.output.split("\n")[0], !r.ok);
+  if (!log || (r.tab ?? S.tab) !== S.tab) say(r.output.split("\n")[0], !r.ok);
   await pull(r.tab ?? S.tab);
   if (r.select) {
     const s = r.select, one = s.r0 === s.r1 && s.c0 === s.c1;
@@ -129,7 +130,7 @@ function drawAi(text = $("ai").dataset.text) {
 $("ai-stop").onclick = () => { askAi("ai stop"); line.focus(); };
 
 const hide = () => invoke("hide").then((m) => { if (m) say(m); });
-const file = (what) => web[`${what}File`]().then((m) => say(m), (e) => say(String(e), true));
+const file = (what) => web[`${what}File`](S.tab).then((m) => say(m), (e) => say(String(e), true));
 
 function say(text, bad = false) {
   S.message = text ? { text, bad } : null;
@@ -344,7 +345,7 @@ function stepTab(by) {
   const i = S.tabs.findIndex((t) => t.id === S.tab), n = S.tabs.length;
   goTab(S.tabs[(i + by + n * 100) % n].id);
 }
-const newTab = () => exec("tab new");
+const newTab = () => { finish(); return exec("tab new"); };
 function renameTab(t) {
   const b = $("tabs").children[S.tabs.findIndex((x) => x.id === t.id)];
   const i = document.createElement("input");
@@ -874,10 +875,12 @@ document.addEventListener("keydown", (e) => {
   } else if (e.key === "F1") showHelp();
   else if (ctrl && e.code === "Backquote") { if (e.shiftKey) moveConsole(); else toggleConsole(); }
   else if (ctrl && e.key === "t") newTab();
+  // While the console suggests something, Ctrl+N chooses the next one.
+  else if (ctrl && e.key === "n" && !(e.target === line && offers.length)) newTab();
   else if (ctrl && (e.key === "PageDown" || (e.key === "Tab" && !e.shiftKey))) { finish(); stepTab(1); }
   else if (ctrl && (e.key === "PageUp" || e.key === "Tab")) { finish(); stepTab(-1); }
   else if (ctrl && e.key === "w") hide();
-  // Browsers keep Ctrl+T and Ctrl+Tab for themselves.
+  // Browsers keep Ctrl+T, Ctrl+N and Ctrl+Tab for themselves.
   else if (web && e.altKey && !e.ctrlKey && e.code === "KeyT") newTab();
   else if (web && (e.key === "F5" || (ctrl && /^[+\-=0]$/.test(e.key)))) done = false;
   // Stop browser shortcuts such as reload and print from reaching the page.
@@ -1260,7 +1263,7 @@ document.addEventListener("focusout", drawStatus);
 const HELP = [
   ["Moving", [["h j k l", "left, down, up, right (or arrows)"], ["w b", "next or previous filled cell"], ["0 $", "start or end of the row"], ["gg G 12G", "top, bottom, row 12"], ["{ } Ctrl+arrow", "edge of the data"], ["Ctrl+D Ctrl+U", "half a page down or up"], ["gt gT", "next or previous tab"], ["/ n N", "search, next, previous"]]],
   ["Editing", [["i a Enter", "edit the cell"], ["s cc", "replace the cell"], ["=", "start a formula; click cells to add them"], ["Enter Tab", "save and type in the cell below or to the right"], ["Esc", "save and stop typing"], ["x dd", "cut the cell, cut the row"], ["yy p P", "copy the row, paste below or above"], ["v V", "select cells or rows, then d y c p"], ["o O", "new row below or above"], ["u Ctrl+R .", "undo, redo, repeat"], ["gc", "cell color"], ["< >", "narrower or wider column"]]],
-  ["App", [[":", "go to the console"], ["Esc", "back to the grid"], ["ai ...", "in the console: ask Claude to change the sheet"], ["Tab", "in the console: complete what you are typing"], ["Ctrl+`", "show or hide the console"], ["Ctrl+Shift+`", "console below or beside the grid"], ["Ctrl+T", "new tab (right-click a tab for more)"], ["Ctrl+C Ctrl+V", "copy and paste, also with other apps"], ["Ctrl+Shift+C", "copy numbers without units"], [":q ZZ", "hide the window"]]],
+  ["App", [[":", "go to the console"], ["Esc", "back to the grid"], ["ai ...", "in the console: ask Claude to change the sheet"], ["Tab", "in the console: complete what you are typing"], ["Ctrl+`", "show or hide the console"], ["Ctrl+Shift+`", "console below or beside the grid"], ["Ctrl+N Ctrl+T", "new tab (right-click a tab for more)"], ["Ctrl+C Ctrl+V", "copy and paste, also with other apps"], ["Ctrl+Shift+C", "copy numbers without units"], [":q ZZ", "hide the window"]]],
 ];
 function showHelp() {
   finish();
@@ -1278,7 +1281,7 @@ function showHelp() {
     return s;
   };
   const open = (S.config.hotkey ?? "off") === "off" ? [] : [[S.config.hotkey, "open Quick Calc from anywhere"]];
-  const own = { "Ctrl+T": "Alt+T", ":q ZZ": null };
+  const own = { "Ctrl+N Ctrl+T": "Alt+T", ":q ZZ": null };
   const app = HELP[2][1].filter(([k]) => !web || own[k] !== null).map(([k, t]) => [(web && own[k]) || k, web ? t.replace("ask Claude", "ask the AI") : t]);
   const examples = [["5 USD to AUD", "currency"], ["5 kj to cal", "units (cal is food calories)"], ["12 Mar 2027 + 4 days", "dates"], ["=SUM(A1:A5)", "formulas"], ["=JS(\"a * 2\", A1)", "JavaScript"], ["'5+3", "keep as text"], ["help", "in the console: every command"]];
   two.append(...HELP.map(([t, rows]) => section(t, t === "App" ? [...open, ...app] : rows)), section("Type in a cell or the console", examples));

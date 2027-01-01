@@ -27,7 +27,7 @@ pub fn prompt(book: &Book, tab: i64, rect: Rect, request: &str) -> String {
     let today = book.evaluate(tab, "=TODAY()").display(book.date_format());
     let short = |s: &str| s.chars().take(300).collect::<String>();
     let history: String = book
-        .console(12)
+        .console(tab, 12)
         .unwrap_or_default()
         .iter()
         .map(|l| format!("{} > {}\n{}\n", l.source, short(&l.input), short(&l.output)))
@@ -124,7 +124,7 @@ pub fn call(
                 .collect();
             let names: Vec<&str> = at.iter().take(6).map(|a| a.0.as_str()).collect();
             let more = if at.len() > 6 { " ..." } else { "" };
-            let _ = book.log_console(source, &format!("set {}{more}", names.join(" ")), &format!("{} cells", at.len()), true);
+            let _ = book.log_console(tab, source, &format!("set {}{more}", names.join(" ")), &format!("{} cells", at.len()), true);
             Ok(json!(results).to_string())
         }
         "run_command" => {
