@@ -56,9 +56,11 @@ given only Quick Calc's tools, so it cannot open your files or run programs.
 
 ## Web version
 
-The same calculator runs entirely in a browser, with no server behind it. `npm run web` builds it into
-`web/dist`, which any static host can serve over HTTPS; `npm run web -- --serve` opens it on this
-computer. It needs the WebAssembly target once: `rustup target add wasm32-unknown-unknown`.
+**https://priomsrb.github.io/vim-sheets/**
+
+The same calculator runs entirely in a browser, with no server behind it. Every push to `main` builds
+and publishes it with GitHub Pages. `npm run web -- --serve` builds it into `web/dist` and opens it on
+this computer. It needs the WebAssembly target once: `rustup target add wasm32-unknown-unknown`.
 
 - **Sheets are kept in the browser** they were made in, and work offline after the first visit. Nobody
   else can see them, but clearing the site's data deletes them. File > Save a copy (or `export`) makes
