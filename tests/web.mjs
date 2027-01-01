@@ -2,14 +2,19 @@
 // files, JavaScript formulas, the AI choices and working offline.
 // Run with: npm run web && node tests/web.mjs      It opens Chrome without a window, on a new profile.
 // Replies from the exchange rate service and from AIs are made up here, so nothing is sent out.
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { attach, chrome, is, report, result, sleep, until } from "./driver.mjs";
 import { serve } from "../web/serve.mjs";
 
 const PORT = 9335, dir = mkdtempSync(join(tmpdir(), "qcalc-web-"));
-const { server, url } = await serve();
+// A copy of the site, to publish a new version of it later. Only this first one has part-old.js.
+const site = join(dir, "site"), edit = (f, change) => writeFileSync(join(site, f), change(readFileSync(join(site, f), "utf8")));
+cpSync(join(import.meta.dirname, "../web/dist"), site, { recursive: true });
+writeFileSync(join(site, "part-old.js"), "// old");
+edit("sw.js", (s) => s.replace('"app.js"', '"part-old.js","app.js"'));
+const { server, url } = await serve(0, site);
 const app = chrome(dir, PORT);
 const page = await attach(PORT, { web: true });
 const { send, js, settle, keys, type, enter, command, shown, cursor, shot, problems } = page;
@@ -188,8 +193,17 @@ async function tests() {
   is(await js("[seen[0].p.includes('A2: =A1*2 (shows 10 kg)'), seen[0].p.includes('Request: make row 1 pink'), seen[1].p.includes('nocolor'), seen[0].system.includes('color A1:D1 green'), seen[0].schema.required.length]"), [true, true, true, true, 2], "it gets the cells, the request and its mistakes");
   await js("window.replies = [{ commands: [], answer: 'The total is 15 kg.' }]"); await command("ai what is the total?"); await until(async () => (await last())[1], "The total is 15 kg.", "questions change nothing", 8000); await idle("done"); await keys("u");
 
-  // Without a connection
+  // A new version
   await until(() => js("navigator.serviceWorker.ready.then((r) => !!r.active)"), true, "keeps a copy of the page", 8000);
+  rmSync(join(site, "part-old.js"));
+  edit("index.html", (s) => s.replace("<html", "<html data-new"));
+  edit("sw.js", (s) => s.replace('"part-old.js",', "").replace(/VERSION = "\w+"/, 'VERSION = "new"'));
+  await send("Page.reload"); await sleep(300); await ready();
+  await until(() => js("navigator.serviceWorker.getRegistration().then(async (r) => !r.installing && !r.waiting && r.active.state === 'activated' && await caches.has('quick-calc-new'))"), true, "a new version takes over while the page is open", 8000);
+  is(await js("fetch('part-old.js').then((r) => r.text())"), "// old", "an open page can still load its old parts");
+  await send("Page.reload"); await sleep(300); await ready(); is(await js("'new' in document.documentElement.dataset"), true, "and a reload shows the new version");
+
+  // Without a connection
   await new Promise((ok) => { server.close(ok); server.closeAllConnections(); }); rates = 0;
   await send("Page.reload"); await sleep(300); await ready();
   await until(() => shown("A2"), "10 kg", "opens without a connection"); is(await calc('=JS("a + 1", 1)'), "2", "and calculates"); is(await calc("10 USD to AUD"), "20.00 AUD", "with the last rates");
